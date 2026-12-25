@@ -61,19 +61,19 @@ For confirmation, load the pending request, check the staff decision and update 
 
 ## 4. Jira backlog
 
-Use a Scrum board with epics for Customer records, Fulfilment, Inventory and Reporting. The IDs below are planning references. Jira will assign its own keys. Points are relative estimates for team discussion. Split each story into UI, API, data and acceptance tasks where relevant.
+Use a Scrum board with epics for Customer records, Fulfilment, Inventory, Reporting and System Analysis and Design. The IDs below are planning references. The [Jira allocation and Gantt chart](https://github.com/EnterpriseSystems-2026/prescription-management-api/wiki/Scrum-and-release-plan) map the US references to KAN stories and epics. Points are relative estimates for team discussion. Split each story into UI, API, data and acceptance tasks where relevant.
 
 | Story | User story | Acceptance test | Guide | Sprint / points |
 | --- | --- | --- | --- | --- |
 | US01 | As counter staff, I want to identify a registered customer so I can start the right request. | C001 opens a request. An unknown or unverified ID cannot proceed. | R01 | 1 / 3 |
 | US02 | As counter staff, I want to review customer details so I can check the record before proceeding. | Show address, date of birth, age, conditions, allergies and two history items for C001 only. Check age on a birthday. | R02 | 1 / 3 |
 | US03 | As counter staff, I want to see my store's stock so I can tell whether a medicine is available. | Show two batches with different expiry dates in A and a separate balance in B. | R03 | 1 / 3 |
-| US04 | As counter staff, I want a prompt for flagged medicines so I can record the ID decision. | Ordinary items skip the prompt. Missing or failed verification blocks confirmation through the API as well as the UI. | R05 | 2 / 3 |
+| US04 | As counter staff, I want a prompt for flagged medicines so I can record the ID decision. | Ordinary items skip the prompt. Missing or failed verification blocks confirmation through the API as well as the UI. | R05 | 1 / 3 |
 | US05 | As counter staff, I want a single confirmation so a retry cannot charge stock twice. | Run the successful, repeated, concurrent and failed-save cases. Check balances and completed records after each. | R01, R03 | 2 / 5 |
 | US06 | As store staff, I want a warning below ten units so I can plan replenishment. | With the agreed store total, 11 and 10 show no warning. 9 and 0 show one. | R06 | 2 / 2 |
-| US07 | As a manager, I want to filter prescriptions so I can investigate a transaction. | Test date, customer and medicine filters individually, then together. Verify empty results and exclude failed requests from completed totals. | R04 | 3 / 5 |
+| US07 | As a manager, I want to filter prescriptions so I can investigate a transaction. | Test date, customer and medicine filters individually, then together. Verify empty results and exclude failed requests from completed totals. | R04 | 2 / 5 |
 
-**Board workflow.** Backlog → Ready → In progress → Review → Acceptance test → Done. Flag blocked work with a reason and owner. A story is ready when its rule, sample data, dependencies and expected results are clear. Move it to Done after peer review, integrated demonstration, passing tests and updated documentation. Link actual commits, screenshots and test results to the ticket.
+**Board workflow.** To Do → In Refinement → Ready for Dev → In Development → In Review → In QA → Ready for Deployment → In Production / Done. Flag blocked work with a reason and owner. A story is ready when its rule, sample data, dependencies and expected results are clear. Verify deployment before moving release work to In Production. Use Done for accepted non-release work. Link actual commits, screenshots and test results to the ticket.
 
 ## 5. MSc readiness review and sprint options
 
@@ -99,28 +99,58 @@ Assume two weeks per sprint starting Monday 28 December 2026. The confirmed dead
 | 5 | 7 March | Too late. |
 | 6 | 21 March | Too late. Six weekly sprints would fit six weeks if the team can sustain the extra meetings. |
 
-### Two-sprint option for limited availability
+### Current Jira allocation
 
-The original seven stories total 24 provisional points. Simply moving US07 into Sprint 2 changes the split from 9 / 10 / 5 to 9 / 15. The team has no measured velocity. Split the work below and re-estimate with each member’s actual availability, including tests, writing and review time.
+**46 points across two future sprints.** The seven stories account for 24 points. The 13 shared design tasks add 22. The seven sequence subtasks are included in their parent stories. [Design task breakdown](https://github.com/EnterpriseSystems-2026/prescription-management-api/wiki/Design-plan)
 
-| Sprint | Working increment | Review and evidence |
+| Sprint | UK dates | Stories | Core design | Stretch design | Total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| KAN Sprint 1 | 28 Dec 2026–10 Jan 2027 | 12 | 9 | 2 | **23** |
+| KAN Sprint 2 | 11–24 Jan 2027 | 12 | 2 | 9 | **23** |
+| **Total** | | **24** | **11** | **11** | **46** |
+
+The bars show the Jira planning windows. They do not imply individual task dates or completed work. Review milestones and the release target are proposed. The period after 24 January is a buffer outside the two sprints.
+
+```mermaid
+gantt
+    title COMP70047 sprint forecast
+    dateFormat YYYY-MM-DD
+    axisFormat %d %b
+    tickInterval 1week
+    todayMarker off
+    section Sprint 1
+    Customer records, stock and ID (12 pts) :s1, 2026-12-28, 14d
+    BPMN, ERD and wireframes (9 pts) :d1, 2026-12-28, 14d
+    Stretch - context and architecture (2 pts) :x1, 2026-12-28, 14d
+    Review and retrospective :milestone, r1, 2027-01-10, 0d
+    section Sprint 2
+    Supply, warnings and reports (12 pts) :s2, 2027-01-11, 14d
+    Prescription lifecycle (2 pts) :d2, 2027-01-11, 14d
+    Stretch - six supporting views (9 pts) :x2, 2027-01-11, 14d
+    Demo and retrospective :milestone, r2, 2027-01-24, 0d
+    section Handover
+    Feedback and release checks :buffer, 2027-01-25, 14d
+    Release target :milestone, rel, 2027-02-05, 0d
+    Submission checks :pack, 2027-02-08, 2d
+    Submission deadline :milestone, due, 2027-02-10, 0d
+```
+
+### Epic allocation
+
+| Jira epic | Sprint 1 · 28 Dec 2026–10 Jan 2027 | Sprint 2 · 11–24 Jan 2027 |
 | --- | --- | --- |
-| 1 · 28 Dec–10 Jan | US01–03 with seeded records, a minimal US04 prompt and the successful path of US05. Use one product, one request and two stores. | Demonstrate the UI calling the API against a real database. Show a missing check blocking supply, then a verified request changing A from 10 to 9 while B stays at 24. Retain models, a test result and feedback. Keep incomplete stories open. |
-| 2 · 11–24 Jan | Finish US04–05 refusals and recovery, US06 warnings and US07 filters. Start the report against known fixtures on day one. | Demonstrate rejection, safe retry, two requests for one unit and reconciliation by date, customer and item. Record the response to Sprint 1 feedback. Repeat installation independently and package the release. |
+| [KAN-11](https://enterprisesystems-2026.atlassian.net/browse/KAN-11) Customer records | [KAN-4](https://enterprisesystems-2026.atlassian.net/browse/KAN-4) Verify customer (3), [KAN-5](https://enterprisesystems-2026.atlassian.net/browse/KAN-5) Review record (3) | — |
+| [KAN-12](https://enterprisesystems-2026.atlassian.net/browse/KAN-12) Fulfilment | [KAN-7](https://enterprisesystems-2026.atlassian.net/browse/KAN-7) Required ID check (3) | [KAN-8](https://enterprisesystems-2026.atlassian.net/browse/KAN-8) Confirm once (5) |
+| [KAN-13](https://enterprisesystems-2026.atlassian.net/browse/KAN-13) Inventory | [KAN-6](https://enterprisesystems-2026.atlassian.net/browse/KAN-6) Store and batch stock (3) | [KAN-9](https://enterprisesystems-2026.atlassian.net/browse/KAN-9) Low-stock warning (2) |
+| [KAN-14](https://enterprisesystems-2026.atlassian.net/browse/KAN-14) Reporting | — | [KAN-10](https://enterprisesystems-2026.atlassian.net/browse/KAN-10) Investigate prescriptions (5) |
+| [KAN-15](https://enterprisesystems-2026.atlassian.net/browse/KAN-15) System analysis and design | KAN-16–19, KAN-21 and KAN-22 (11) | KAN-20, KAN-23–27 and KAN-30 (11) |
+| **Total** | **23 points** | **23 points** |
+
+The plan moves the ID check into the first sprint to balance the workload and prepare for confirmation. Use synthetic fixtures for the first review. Verify confirmation-dependent scenarios in Sprint 2, including repeat submissions, updated history and failed checks. Track unfinished checks explicitly. Equal points do not guarantee equal effort. Review availability before starting either sprint.
 
 **Team allocation.** Chamara leads the transaction and database tests. The frontend developer owns the staff journey, errors and one Playwright walkthrough. The project lead maintains the backlog and BPMN, prepares expected report rows, runs acceptance checks and verifies installation. All three review the increment and record their own contributions.
 
 **Scope protection.** Keep all six case requirements represented. Defer multiple items, investigation dashboards, broader browser coverage and Azure deployment if optional. Use seeded data only if acceptable. If maintenance is required, prioritise US08 and US09 over optional infrastructure. If a third sprint becomes available, use observed gaps to choose improvements. Record only sprints actually conducted.
-
-### Original three-sprint option
-
-These dates assume a 28 December 2026 start. Check holiday availability before committing. The SAIS lists semester closure on 6 February and submission on 10 February. Target a complete release by **5 February**. Reserve the remaining days for submission checks.
-
-| Sprint | Goal and dependencies | Review demonstration and evidence |
-| --- | --- | --- |
-| 1 · 28 Dec–10 Jan | Analyse first. Confirm scope and stack, agree the contract and seed data, then integrate US01–03. | Look up C001 and show stock at A and B from the database through the API and UI. Retain BPMN, ERD, wireframes, initial backlog and feedback. |
-| 2 · 11–24 Jan | Use the first increment to implement US04–06. Agree stock and verification rules before confirmation work. | Show a refused request and a successful 10-to-9 deduction. Demonstrate retry safety and store isolation. Retain test output and updated models. |
-| 3 · 25 Jan–7 Feb | Use completed records for US07. Integrate reports early. Finish regression tests, independent installation, release and review by 5 Feb. | Reconcile reports, demonstrate the full journey from a clean checkout, record release revisions and rehearse possible viva questions. |
 
 **Test automation.** Add the [Playwright and integration checks](Testing-Strategy.md) as subtasks of US01–US07. Include the work in refinement estimates. Track unimplemented checks separately from passing tests.
 

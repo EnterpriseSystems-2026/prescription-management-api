@@ -135,14 +135,14 @@ Use the [testing strategy](Testing-Strategy.md) to connect these checks to Jira 
 
 ## 6. Scrum delivery and project plan
 
-The descriptor requires Scrum and phased feedback. The team has three members. Chamara leads the backend, a second member leads the frontend and a third manages the project. Chamara is the proposed database lead. The [delivery plan](System-Analysis-and-Sprint-Plan.md) maps the following stages to Jira stories, acceptance tests and three proposed two-week sprints. Confirm the LMS templates and record actual dates as work occurs.
+The descriptor requires Scrum and phased feedback. The team has three members. Chamara leads the backend, a second member leads the frontend and a third manages the project. Chamara is the proposed database lead. The [delivery plan](System-Analysis-and-Sprint-Plan.md) maps the following stages to Jira stories, acceptance tests and two planned two-week sprints. Confirm the LMS templates and record actual dates as work occurs.
 
 | Stage | Goal | Evidence to retain |
 |---|---|---|
 | Group formation | Confirm the brief, assign Scrum accountabilities and agree the product goal. | Decision log, assumptions, initial backlog, estimates and named owners. |
 | First increment | Demonstrate customer lookup and a basic request from screen to API using sample data. | BPMN draft, wireframes, ERD, API examples, tests and feedback. |
 | Second increment | Complete ID checking and store-specific stock changes. | Demo recording or screenshots, test results, reviewed changes and updated models. |
-| Third increment | Demonstrate reports, failed paths and a clean installation. | Report comparisons, installation test by another member, final models and review notes. |
+| Reporting and handover in Sprint 2 | Demonstrate reports, failed paths and a clean installation. | Report comparisons, installation test by another member, final models and review notes. |
 
 **Project plan contents.** Break the work into requirements, process and UI design, data design, backend, frontend, integration, testing and handover. For each work package record owner, estimate, dependencies, planned dates, actual progress and risks. Use the lecture material on scheduling and cost where relevant. Confirm whether a WBS, network diagram, budget or earned value calculation must be handed in.
 

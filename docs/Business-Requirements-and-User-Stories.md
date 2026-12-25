@@ -107,7 +107,7 @@ A shortage leaves the request uncompleted. Staff may cancel or revise it. A time
 
 ## 5. User stories and acceptance criteria
 
-US01–US07 are the existing core stories. Their sprint assignments are proposals. The criteria below can be copied into Jira during refinement. The additional stories have no sprint commitment.
+US01–US07 are the existing core stories. Their sprint assignments match the two planned Jira sprints. The criteria below can be copied into Jira during refinement. The additional stories have no sprint commitment.
 
 ### US01 · Verify a registered customer
 
@@ -142,7 +142,7 @@ As an inventory staff member, I want to see batch quantities and expiry dates so
 
 ### US04 · Record a required ID check
 
-**Sprint 2 · R05 · Fulfilment · Requires US01 and product data**
+**Sprint 1 · R05 · Fulfilment · Requires US01 and product data**
 
 As counter staff, I want a visible prompt when a product requires date-of-birth evidence so that I know when an additional check is required.
 
@@ -174,7 +174,7 @@ As store staff, I want an on-screen low-stock warning so that I can identify the
 
 ### US07 · Investigate prescriptions
 
-**Sprint 3 · R04 · Reporting · Requires US05 or agreed report fixtures**
+**Sprint 2 · R04 · Reporting · Requires US05 or agreed report fixtures**
 
 As a manager, I want to filter prescriptions by date, customer and medicine so that I can reconcile a reported transaction with store activity.
 
@@ -273,9 +273,9 @@ The frontend calls one API. The API enforces the rules and owns EF Core migratio
 | Work package | Lead and collaborators | Dependency and review evidence |
 | --- | --- | --- |
 | Scope and process | Project lead with all three members | Confirm the current brief. Record unresolved decisions, BPMN paths and backlog priorities before estimating. |
-| Customer and stock view, Sprint 1 | Frontend lead and Chamara | Agree the ERD, sample records and error responses. Demonstrate US01–US03 with a same-name lookup and a store change. |
-| Verification and fulfilment, Sprint 2 | Chamara and frontend lead | Agree BR1–BR5. Demonstrate US04–US06 with a refusal, successful deduction and retry. Capture evidence of the last-unit race separately. |
-| Reporting and handover, Sprint 3 | All three, coordinated by project lead | Agree BR6. Demonstrate US07, reconcile the table in section 6 and repeat installation on another machine. |
+| Customer and stock view, Sprint 1 | Frontend lead and Chamara | Agree the ERD, sample records and error responses. Demonstrate US01–US04 with a same-name lookup and a store change. |
+| Verification and fulfilment, Sprint 2 | Chamara and frontend lead | Agree BR1–BR5. Recheck US04 and demonstrate US05–US06 with a refusal, successful deduction and retry. Capture evidence of the last-unit race separately. |
+| Reporting and handover, Sprint 2 | All three, coordinated by project lead | Agree BR6. Demonstrate US07, reconcile the table in section 6 and repeat installation on another machine. |
 | Evaluation throughout | Each team member | Link story, design decision, actual change, review feedback and test result. Keep individual reflections and peer assessments private. |
 
 **Planning trade-off.** The shared deadline constrains scope. Estimate work against actual availability and Azure access before committing optional stories. Keep a local demonstration available. If time is tight, defer extensions before cutting the refusal, retry and reconciliation checks. Record the cost assumption for any hosted service in the project plan.
