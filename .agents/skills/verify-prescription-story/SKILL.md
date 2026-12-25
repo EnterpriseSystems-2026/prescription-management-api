@@ -5,9 +5,9 @@ description: Map a COMP70047 prescription story to its business rules, design ac
 
 # Verify a prescription story
 
-Resolve the US number in [the sprint plan](../../../docs/System-Analysis-and-Sprint-Plan.md) and the R numbers in [the assignment guide](../../../docs/COMP70047-Assignment-Guide.md). Distinguish older case assumptions from agreed behaviour. If a rule is open, state the assumption and identify which assertion would change.
+Resolve the US number in [the sprint plan](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/02-system-analysis/System-Analysis-and-Sprint-Plan.md) and the R numbers in [the assignment guide](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/01-project-management/COMP70047-Assignment-Guide.md). Distinguish older case assumptions from agreed behaviour. If a rule is open, state the assumption and identify which assertion would change.
 
-Use the [test matrix](../../../docs/Testing-Strategy.md) to select the smallest checks that prove the story. Record the fictional fixture, action, expected response or screen, and persisted outcome. Include the relevant refusal or boundary case.
+Use the [test matrix](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/04-testing/Testing-Strategy.md) to select the smallest checks that prove the story. Record the fictional fixture, action, expected response or screen, and persisted outcome. Include the relevant refusal or boundary case.
 
 For stock changes, compare both stores before and after. Distinguish retrying one request from racing two different requests. Check completed records and balances together. A disabled button alone cannot prove the API enforces a rule.
 
