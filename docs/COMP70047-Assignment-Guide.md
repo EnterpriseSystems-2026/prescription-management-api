@@ -1,10 +1,12 @@
 # COMP70047 Enterprise Systems | Assignment guide
 
-**Working version 0.1 · 25 December 2026 · MSc group planning and backend handover**
+**Working version 0.3 · COMP70047 · November 2026 semester · Three-person project**
 
 The team needs to demonstrate a working enterprise application, explain how Scrum shaped the delivery and leave enough evidence for another team to continue the work. Each student also needs to show what they contributed and learned. Keep evidence from the first meeting. Half the module mark comes from the individual assessment.
 
-**Important limitation** — The module descriptor confirms the assessment structure. The assignment screenshots include pages marked Semester 2, 2025. This guide uses the pharmacy case for planning until the current brief arrives. It does not establish the 2026 scenario, technology rules, deadlines or complete marking rubric.
+**Confirmed schedule.** The November 2026 Student Assessment Information Sheet (SAIS), page 1, lists both assessments below for MSC2621CSC, MSC2661CSC and MSC26A1CSC. Both are issued in Week 4 and due in Week 15 on **10 February 2027**. The semester closes on 6 February. Check the LMS for the exact submission time and upload arrangements. A viva is possible.
+
+**Start with [system analysis and the Jira delivery plan](System-Analysis-and-Sprint-Plan.md).** The team intends to build a frontend, API and database in two-week Scrum sprints. Analyse the workflow and agree the acceptance tests first. The Drugs 4U case and technology restrictions come from older materials marked Semester 2, 2025. Verify them and the marking grid against the current brief.
 
 ## 1. What counts towards the mark?
 
@@ -75,17 +77,19 @@ Use the following as a sketch for Bizagi. Produce a BPMN model separately if the
 
 | Area | Current position | Decision needed |
 |---|---|---|
-| Backend | Chamara owns the backend and has chosen C# with ASP.NET Core Web API. | Confirm a separate .NET service is allowed by the current assessment. |
-| Database | MySQL is the leading candidate. The older assignment specifies MySQL 9.2. | Verify the required version and test the chosen .NET provider before committing migrations. |
+| Backend | Chamara selected C# and ASP.NET Core Web API on .NET 10. | Confirm a separate .NET service is allowed by the current assessment. |
+| Database | Chamara selected MySQL 8.4 locally and on Azure Database for MySQL Flexible Server, with EF Core 10 Code First and MySql.EntityFrameworkCore. | The older assignment specifies MySQL 9.2. Confirm 8.4 is acceptable before committing migrations. |
 | Frontend | Team decision pending between PHP/HTML and Next.js. | The older assignment specifies PHP/HTML. Confirm whether alternatives are permitted before choosing Next.js. |
-| Hosting | The older assignment specifies Abyss on localhost. | Ask whether the UI may run on Abyss while the API runs as a separate local process. |
+| Hosting | Team plan for Azure App Service with separate frontend and API apps and a managed database. | Verify subscription access, costs and whether the older Abyss localhost requirement still applies. Keep local setup reproducible. |
 | Repository | [EnterpriseSystems-2026/prescription-management-api](https://github.com/EnterpriseSystems-2026/prescription-management-api) | Keep the initial backend in one repository. Additional repositories are a team decision. |
 
 The module descriptor mentions Visual Studio and SQL Server as development resources. That reference alone does not settle the database requirement. The older brief names technologies explicitly but does not explain whether a separate API is permitted.
 
+**Delivery choices.** Use GitHub Actions for CI/CD. Start with build and automated tests. Azure deployment depends on access and configuration. Playwright is proposed for browser acceptance tests.
+
 **Question to send to the lecturer**
 
-> Could you confirm whether our cohort is using the Drugs 4U case and whether MySQL 9.2, PHP/HTML and Abyss on localhost are compulsory? We plan to use an ASP.NET Core Web API for the business logic. Can we run it alongside a PHP/HTML frontend on Abyss, and would a Next.js frontend also be permitted?
+> Could you confirm whether our cohort is using the Drugs 4U case and whether MySQL 9.2, PHP/HTML and Abyss on localhost are compulsory? May we use Azure App Service for an ASP.NET Core API and PHP or Next.js frontend, with Azure Database for MySQL 8.4 and a reproducible local setup?
 
 ## 5. Backend design for discussion
 
@@ -121,6 +125,8 @@ These routes cover the first demonstration. Agree who creates customers and repl
 
 ### Backend tests to retain as evidence
 
+Use the [testing strategy](Testing-Strategy.md) to connect these checks to Jira stories and planned Playwright journeys.
+
 - Verify that a direct API call cannot bypass a required staff check. Test an unknown customer and a missing product.
 - Confirm that two simultaneous requests for the last unit cannot both succeed. Simulate a failed save and check that the balance and completed records remain consistent.
 - Test repeated confirmation, stock boundaries, store isolation, date boundaries and reports containing multiple items. Agree how expired stock is treated.
@@ -129,7 +135,7 @@ These routes cover the first demonstration. Agree who creates customers and repl
 
 ## 6. Scrum delivery and project plan
 
-The descriptor requires Scrum and phased feedback. The older screenshot calls for a product backlog at group formation in week 3 and updates during refinement. Verify the actual timetable and required Blackboard templates. The sequence below is a proposal, with no assumed dates or team size.
+The descriptor requires Scrum and phased feedback. The team has three members. Chamara leads the backend, a second member leads the frontend and a third manages the project. Chamara is the proposed database lead. The [delivery plan](System-Analysis-and-Sprint-Plan.md) maps the following stages to Jira stories, acceptance tests and three proposed two-week sprints. Confirm the LMS templates and record actual dates as work occurs.
 
 | Stage | Goal | Evidence to retain |
 |---|---|---|
@@ -189,7 +195,7 @@ The descriptor requires Scrum and phased feedback. The older screenshot calls fo
 
 ## 8. Questions to resolve in order
 
-1. Is the pharmacy case current? Which technology choices are compulsory? Obtain the complete 2026 brief, marking grid, dates, templates and rules on AI assistance and acknowledgement.
+1. Is the pharmacy case current? Which technology choices are compulsory? Obtain the complete 2026 brief, marking grid, submission time, templates and rules on AI assistance and acknowledgement.
 2. What counts towards the group word limit? Is a demo, viva, individual upload or specific packaging format required?
 3. Who enters the request and verifies the customer? What information must match? What happens if ID is unavailable or rejected?
 4. Are prescription, order and purchase separate records? At which step does stock change? Are cancellation, partial fulfilment or returns in scope?
@@ -200,7 +206,7 @@ The descriptor requires Scrum and phased feedback. The older screenshot calls fo
 
 Use the following prompt when the team is ready to move into the backend repository.
 
-> Read this guide and inspect the repository. Compare the latest lecturer brief and slides with the working case before proposing code. Report changes by requirement ID, especially prescribed technologies and marking criteria. Preserve Chamara's ASP.NET Core Web API preference and flag any conflict. Keep the database provider and frontend undecided until recorded decisions are available. First propose a small end-to-end story, its API contract, synthetic test data and acceptance tests. Do not invent project evidence, completed work, tutor approval or personal reflections.
+> Read this guide and inspect the repository. Compare the latest lecturer brief and slides with the working case before proposing code. Report changes by requirement ID, especially prescribed technologies and marking criteria. Follow the backend decisions in section 4 and flag conflicts with the current brief. Keep the frontend open until the team decides. First propose a small end-to-end story, its API contract, synthetic test data and acceptance tests. Do not invent project evidence, completed work, tutor approval or personal reflections.
 
 When new material arrives, log the source, page, affected requirement, previous interpretation, revised decision and owner. Keep the older evidence available so the group can explain why the design changed.
 
@@ -208,6 +214,7 @@ When new material arrives, log the source, page, affected requirement, previous 
 
 | Supplied material | How it was used |
 |---|---|
+| SAIS_Nov2026_MSC2621CSC, MSC2661CSC, MSC26A1CSC.pdf, p. 1 | Confirmed assessment types, word counts, weights, issue and submission weeks, deadline and semester closure. |
 | COMP70047.pdf, pp. 1–3 | Module facts, assessment weights, word counts, Scrum, handover, assessment forms and learning outcomes. |
 | COMP70047.pdf, p. 4 | Development resources and enterprise team context. |
 | Assignment.docx, embedded images 7–8 | Pharma V and Drugs 4U case, customer records, inventory, reporting and alerts. |
