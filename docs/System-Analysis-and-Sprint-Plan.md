@@ -75,7 +75,44 @@ Use a Scrum board with epics for Customer records, Fulfilment, Inventory and Rep
 
 **Board workflow.** Backlog → Ready → In progress → Review → Acceptance test → Done. Flag blocked work with a reason and owner. A story is ready when its rule, sample data, dependencies and expected results are clear. Move it to Done after peer review, integrated demonstration, passing tests and updated documentation. Link actual commits, screenshots and test results to the ticket.
 
-## 5. Proposed two-week sprints
+## 5. MSc readiness review and sprint options
+
+**Assessment as of 25 December 2026.** The [requirements and user stories](Business-Requirements-and-User-Stories.md) describe a suitable Level 7 problem. The strongest part is the relationship between identity checks, concurrent stock changes across stores and accurate reporting. The current evidence demonstrates analysis. A working product, evaluation and individual learning remain to be demonstrated.
+
+| COMP70047 outcome | Evidence available | Evidence still needed |
+| --- | --- | --- |
+| LO1 · Explain enterprise development in theory and practice | Six case requirements, proposed process, data relationships and acceptance examples. | Draw the BPMN, ERD and wireframes. Trace US05 from a business rule through the models to an observed outcome. Explain why checking availability at confirmation was chosen over reserving stock earlier. |
+| LO2 · Manage, design and implement a complex system | Prioritised backlog, three team roles, planned architecture and test scenarios. | Demonstrate integrated increments, record a real review that changes a backlog item, and have another member reproduce the system from the installation guide. |
+| LO3 · Reflect on personal development | The plan identifies opportunities to collect evidence. | Each member should keep a private account of a decision, what happened, feedback, an adjustment and its effect. Use actual examples in the individual report and complete the required assessments. |
+
+The module descriptor (COMP70047.pdf, pp. 1–3) establishes Level 7 and the outcomes. Assignment.docx image 16 emphasises a high-priority prototype. Image 9 also rewards breadth relative to team size and time, usability and maintainability. These older extracts do not establish the current marking bands or a minimum sprint count. Verify the current brief, particularly the permitted stack and whether customer editing and stock receipts are compulsory.
+
+### Calendar and capacity
+
+Assume two weeks per sprint starting Monday 28 December 2026. The confirmed deadline is 10 February 2027. The team’s earlier release target is 5 February.
+
+| Sprints | Calendar finish | Implication |
+| ---: | --- | --- |
+| 2 | 24 January | Recommended commitment if only four weeks of team time are available. Include reporting and handover in Sprint 2. |
+| 3 | 7 February | Fits the submission date. Complete the release and review by 5 February before semester closure. |
+| 4 | 21 February | Too late. Four weekly sprints would fit the same four weeks if the team wants more review cycles. |
+| 5 | 7 March | Too late. |
+| 6 | 21 March | Too late. Six weekly sprints would fit six weeks if the team can sustain the extra meetings. |
+
+### Two-sprint option for limited availability
+
+The original seven stories total 24 provisional points. Simply moving US07 into Sprint 2 changes the split from 9 / 10 / 5 to 9 / 15. The team has no measured velocity. Split the work below and re-estimate with each member’s actual availability, including tests, writing and review time.
+
+| Sprint | Working increment | Review and evidence |
+| --- | --- | --- |
+| 1 · 28 Dec–10 Jan | US01–03 with seeded records, a minimal US04 prompt and the successful path of US05. Use one product, one request and two stores. | Demonstrate the UI calling the API against a real database. Show a missing check blocking supply, then a verified request changing A from 10 to 9 while B stays at 24. Retain models, a test result and feedback. Keep incomplete stories open. |
+| 2 · 11–24 Jan | Finish US04–05 refusals and recovery, US06 warnings and US07 filters. Start the report against known fixtures on day one. | Demonstrate rejection, safe retry, two requests for one unit and reconciliation by date, customer and item. Record the response to Sprint 1 feedback. Repeat installation independently and package the release. |
+
+**Team allocation.** Chamara leads the transaction and database tests. The frontend developer owns the staff journey, errors and one Playwright walkthrough. The project lead maintains the backlog and BPMN, prepares expected report rows, runs acceptance checks and verifies installation. All three review the increment and record their own contributions.
+
+**Scope protection.** Keep all six case requirements represented. Defer multiple items, investigation dashboards, broader browser coverage and Azure deployment if optional. Use seeded data only if acceptable. If maintenance is required, prioritise US08 and US09 over optional infrastructure. If a third sprint becomes available, use observed gaps to choose improvements. Record only sprints actually conducted.
+
+### Original three-sprint option
 
 These dates assume a 28 December 2026 start. Check holiday availability before committing. The SAIS lists semester closure on 6 February and submission on 10 February. Target a complete release by **5 February**. Reserve the remaining days for submission checks.
 
