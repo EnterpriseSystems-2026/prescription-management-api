@@ -70,7 +70,7 @@ Use the Daily Scrum to inspect progress towards the goal and adapt the plan. A s
 
 ### Two-sprint capacity review
 
-Budget two 14-day sprints from 28 December to 24 January only if availability is confirmed. The original 24 points are estimates, not measured capacity. For each member subtract leave, other coursework, meetings and review time from available hours. Check the backend and frontend bottlenecks separately. Use any third sprint for actual feedback and release gaps.
+The two future sprints each allocate 12 story points and 11 shared design points. Of the 46 points planned, 11 are stretch work. Check review capacity and prioritise the core deliverables before taking on extra views. Keep the post-sprint buffer for feedback and handover.
 
 - **First review.** Show a verified customer, an ID prompt and isolated store balances. Start a basic report example with known data. Record anything still incomplete.
 - **Second review.** Show a successful deduction, stock warnings, refusals, safe retry, the last-unit race and reconciled reports. Have another member reproduce the demo. Defer optional dashboards, multiple items and extra browsers first.

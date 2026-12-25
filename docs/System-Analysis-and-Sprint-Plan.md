@@ -61,7 +61,7 @@ For confirmation, load the pending request, check the staff decision and update 
 
 ## 4. Jira backlog
 
-Use a Scrum board with epics for Customer records, Fulfilment, Inventory and Reporting. The IDs below are planning references. The [Jira allocation and Gantt chart](https://github.com/EnterpriseSystems-2026/prescription-management-api/wiki/Scrum-and-release-plan) map the US references to KAN stories and epics. Points are relative estimates for team discussion. Split each story into UI, API, data and acceptance tasks where relevant.
+Use a Scrum board with epics for Customer records, Fulfilment, Inventory, Reporting and System Analysis and Design. The IDs below are planning references. The [Jira allocation and Gantt chart](https://github.com/EnterpriseSystems-2026/prescription-management-api/wiki/Scrum-and-release-plan) map the US references to KAN stories and epics. Points are relative estimates for team discussion. Split each story into UI, API, data and acceptance tasks where relevant.
 
 | Story | User story | Acceptance test | Guide | Sprint / points |
 | --- | --- | --- | --- | --- |
@@ -101,7 +101,41 @@ Assume two weeks per sprint starting Monday 28 December 2026. The confirmed dead
 
 ### Current Jira allocation
 
-**Two planned sprints, 24 points.** Dates follow the UK calendar. Estimates are a starting point for refinement. Neither sprint was active when this plan was recorded. The period after 24 January is a buffer for feedback and submission preparation.
+**46 points across two future sprints.** The seven stories account for 24 points. The 13 shared design tasks add 22. The seven sequence subtasks are included in their parent stories. [Design task breakdown](https://github.com/EnterpriseSystems-2026/prescription-management-api/wiki/Design-plan)
+
+| Sprint | UK dates | Stories | Core design | Stretch design | Total |
+| --- | --- | ---: | ---: | ---: | ---: |
+| KAN Sprint 1 | 28 Dec 2026–10 Jan 2027 | 12 | 9 | 2 | **23** |
+| KAN Sprint 2 | 11–24 Jan 2027 | 12 | 2 | 9 | **23** |
+| **Total** | | **24** | **11** | **11** | **46** |
+
+The bars show the Jira planning windows. They do not imply individual task dates or completed work. Review milestones and the release target are proposed. The period after 24 January is a buffer outside the two sprints.
+
+```mermaid
+gantt
+    title COMP70047 sprint forecast
+    dateFormat YYYY-MM-DD
+    axisFormat %d %b
+    tickInterval 1week
+    todayMarker off
+    section Sprint 1
+    Customer records, stock and ID (12 pts) :s1, 2026-12-28, 14d
+    BPMN, ERD and wireframes (9 pts) :d1, 2026-12-28, 14d
+    Stretch - context and architecture (2 pts) :x1, 2026-12-28, 14d
+    Review and retrospective :milestone, r1, 2027-01-10, 0d
+    section Sprint 2
+    Supply, warnings and reports (12 pts) :s2, 2027-01-11, 14d
+    Prescription lifecycle (2 pts) :d2, 2027-01-11, 14d
+    Stretch - six supporting views (9 pts) :x2, 2027-01-11, 14d
+    Demo and retrospective :milestone, r2, 2027-01-24, 0d
+    section Handover
+    Feedback and release checks :buffer, 2027-01-25, 14d
+    Release target :milestone, rel, 2027-02-05, 0d
+    Submission checks :pack, 2027-02-08, 2d
+    Submission deadline :milestone, due, 2027-02-10, 0d
+```
+
+### Epic allocation
 
 | Jira epic | Sprint 1 · 28 Dec 2026–10 Jan 2027 | Sprint 2 · 11–24 Jan 2027 |
 | --- | --- | --- |
@@ -109,7 +143,8 @@ Assume two weeks per sprint starting Monday 28 December 2026. The confirmed dead
 | [KAN-12](https://enterprisesystems-2026.atlassian.net/browse/KAN-12) Fulfilment | [KAN-7](https://enterprisesystems-2026.atlassian.net/browse/KAN-7) Required ID check (3) | [KAN-8](https://enterprisesystems-2026.atlassian.net/browse/KAN-8) Confirm once (5) |
 | [KAN-13](https://enterprisesystems-2026.atlassian.net/browse/KAN-13) Inventory | [KAN-6](https://enterprisesystems-2026.atlassian.net/browse/KAN-6) Store and batch stock (3) | [KAN-9](https://enterprisesystems-2026.atlassian.net/browse/KAN-9) Low-stock warning (2) |
 | [KAN-14](https://enterprisesystems-2026.atlassian.net/browse/KAN-14) Reporting | — | [KAN-10](https://enterprisesystems-2026.atlassian.net/browse/KAN-10) Investigate prescriptions (5) |
-| **Total** | **12 points** | **12 points** |
+| [KAN-15](https://enterprisesystems-2026.atlassian.net/browse/KAN-15) System analysis and design | KAN-16–19, KAN-21 and KAN-22 (11) | KAN-20, KAN-23–27 and KAN-30 (11) |
+| **Total** | **23 points** | **23 points** |
 
 The plan moves the ID check into the first sprint to balance the workload and prepare for confirmation. Use synthetic fixtures for the first review. Verify confirmation-dependent scenarios in Sprint 2, including repeat submissions, updated history and failed checks. Track unfinished checks explicitly. Equal points do not guarantee equal effort. Review availability before starting either sprint.
 
