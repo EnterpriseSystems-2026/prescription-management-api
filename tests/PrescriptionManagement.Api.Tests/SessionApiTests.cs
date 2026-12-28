@@ -51,6 +51,17 @@ public sealed class SessionApiTests
         Assert.Equal(0, limiter.Enter("same", "source", out _));
     }
 
+    [Fact]
+    public void EarlierSuccessPreservesLaterFailuresAtTheSameInstant()
+    {
+        var limiter = new Admission(new Clock(), new());
+        Assert.Equal(0, limiter.Enter("staff", "source", out var completeFirst));
+        for (int i = 0; i < 4; i++) Assert.Equal(0, limiter.Enter("staff", "source", out _));
+        completeFirst();
+        Assert.Equal(0, limiter.Enter("staff", "source", out _));
+        Assert.Equal(900, limiter.Enter("staff", "source", out _));
+    }
+
     [DisposableMySqlFact]
     public async Task SessionHttpRoundTrip()
     {
