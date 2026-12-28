@@ -65,15 +65,22 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Api --
 dotnet test --no-build
 ```
 
-Three integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Four integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
 1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX and REFERENCES on that schema. Only a needs temporary DROP for the empty rollback test. Run `dotnet test --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
 3. Give r table-level CRUD on staff, stores, staff_assignments, organisation_grants, staff_sessions and session_assignments for fixture setup. Grant only INSERT on audit_events. Run `dotnet test --no-build --filter FullyQualifiedName~VerifyRuntimeMappings`. Check for one pass per filter, then verify audit read, update, delete and schema alteration fail as r. Expect two retained events and zero sessions before the HTTP run.
 4. For the HTTP run reduce r to SELECT on staff, stores, staff_assignments and organisation_grants. Add SELECT on staff_accounts. Remove UPDATE on session_assignments. Preserve staff_sessions CRUD and audit INSERT only. Use the same fixture and run `dotnet test --no-build --filter FullyQualifiedName~SessionHttpRoundTrip`. The test uses an in-process HTTPS test host, synthetic accounts, a controllable clock and an injected audit outage. Expect no live sessions at the end.
-5. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
+5. Keep the restricted grants from step 4. Run `dotnet test --no-build --filter FullyQualifiedName~GrantIntegrityRoundTrip` on the same disposable target. This uses stores A and B plus the S010 fixture. It adds S049, races overlapping grants and session writes, simulates failed audit persistence and removes its test session. Expect four committed selection events and no surviving session49 links. Never run this suite against pms_dev.
+6. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
+
+## KAN-49 · Persistence boundaries
+
+GrantMaintenance is for trusted provisioning with a separate database identity. Its staff row lock serialises changes and rejects overlapping periods using UTC microsecond precision. Direct SQL can bypass its interval checks. GrantSelectionStore uses the runtime account, a dedicated context and the existing KAN-45 constraints. All grant writers must follow the same staff-first locking protocol. Treat deadlocks or unknown commit outcomes as failures and reload before any retry.
+
+These persistence operations are not exposed by the host. KAN-47 still owns live identity and idle checks, policy enforcement, cookie issuance, request validation and encounter invalidation. The caller must provide a trustworthy session key and fresh digest. An unselected or failed result grants no access.
 
 ## Project references
 
