@@ -30,7 +30,7 @@ public sealed class SessionPersistenceTests
     private static string Required(string key) =>
         Environment.GetEnvironmentVariable("PMS_TEST_" + key) ?? throw new InvalidOperationException(key);
 
-    internal static PrescriptionContext Open(string suffix)
+    internal static PrescriptionContext Open(string suffix, params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
     {
         var name = Required("DB");
         Assert.Matches(@"\Apmsit[a-f0-9]{16}[ab]\z", name);
@@ -47,7 +47,7 @@ public sealed class SessionPersistenceTests
         };
         connection["tls-version"] = "TLSv1.3";
         var db = new PrescriptionContext(new DbContextOptionsBuilder<PrescriptionContext>()
-            .UseMySQL(connection.ConnectionString).Options);
+            .UseMySQL(connection.ConnectionString).AddInterceptors(interceptors).Options);
         db.Database.OpenConnection();
         using var check = db.Database.GetDbConnection().CreateCommand();
         check.CommandText = "SELECT CONCAT(@@server_uuid, '/', DATABASE(), '/', CURRENT_USER())";
