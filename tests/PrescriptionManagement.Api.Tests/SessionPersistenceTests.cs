@@ -64,19 +64,25 @@ public sealed class SessionPersistenceTests
         Assert.Equal(0L, Convert.ToInt64(check.ExecuteScalar()));
         db.GetService<IMigrator>().Migrate("20261228081102_SessionPersistence");
         Assert.Single(db.Database.GetAppliedMigrations());
-        db.Database.Migrate();
-        db.Database.Migrate();
-        Assert.Equal(2, db.Database.GetAppliedMigrations().Count());
-        Assert.Empty(db.Database.GetPendingMigrations());
+        const string previous = "20261228082626_StaffCredentials";
+        db.GetService<IMigrator>().Migrate(previous);
         Assert.Equal(9L, Convert.ToInt64(check.ExecuteScalar()));
+        db.Database.Migrate();
+        db.Database.Migrate();
+        Assert.Equal(3, db.Database.GetAppliedMigrations().Count());
+        Assert.Empty(db.Database.GetPendingMigrations());
+        Assert.Equal(15L, Convert.ToInt64(check.ExecuteScalar()));
         if (Required("DB").EndsWith('a'))
         {
+            db.GetService<IMigrator>().Migrate(previous);
+            Assert.Equal(9L, Convert.ToInt64(check.ExecuteScalar()));
+            Assert.Equal(2, db.Database.GetAppliedMigrations().Count());
             db.GetService<IMigrator>().Migrate(Migration.InitialDatabase);
             Assert.Empty(db.Database.GetAppliedMigrations());
             Assert.Equal(1L, Convert.ToInt64(check.ExecuteScalar()));
             db.Database.Migrate();
-            Assert.Equal(2, db.Database.GetAppliedMigrations().Count());
-            Assert.Equal(9L, Convert.ToInt64(check.ExecuteScalar()));
+            Assert.Equal(3, db.Database.GetAppliedMigrations().Count());
+            Assert.Equal(15L, Convert.ToInt64(check.ExecuteScalar()));
         }
     }
 
