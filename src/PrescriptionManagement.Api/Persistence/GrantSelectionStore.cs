@@ -6,7 +6,7 @@ using PrescriptionManagement.Api.Authentication;
 
 namespace PrescriptionManagement.Api.Persistence;
 
-public enum SelectionResult { Current, Changed, Invalid, Stale, Inactive, Cleared, AuditUnavailable }
+public enum SelectionResult { Current, Changed, Invalid, Stale, Inactive, Cleared, AuditUnavailable, Uncertain }
 
 public sealed record SelectionKey(string StaffId, string SessionId, byte[] Digest, long Version);
 
@@ -19,6 +19,8 @@ internal sealed class SessionAccess(string stamp, int idleMinutes, Operation? op
     public Func<Task<AccessTarget>>? Resolve => resolve;
     public AuthorisedScope? Scope { get; set; }
     public object? View { get; set; }
+    public CounterWork? Work { get; init; }
+    public IResult? Response { get; set; }
 }
 
 // Database boundary only. Callers supply the authenticated session key and a fresh replacement digest.
@@ -74,6 +76,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                     accounts.SingleOrDefault() is not { Enabled: true } account || account.SecurityStamp != access.Stamp)
                 {
                     row.RevokedAt = now;
+                    (await db.Set<SessionEncounter>().FindAsync(row.SessionId))?.Clear();
                     await db.SaveChangesAsync();
                     await transaction.CommitAsync();
                     await audit.Write(reference, "session", "revoked", "invalidated", row.StaffId);
@@ -113,6 +116,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                 (current == null || current[0].Role != row.SelectedRole))
             {
                 var oldRole = row.SelectedRole;
+                (await db.Set<SessionEncounter>().FindAsync(row.SessionId))?.Clear();
                 db.RemoveRange(links);
                 await db.SaveChangesAsync();
                 row.SelectedRole = "none";
@@ -150,6 +154,33 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                         row.SelectedRole, current.Where(x => x.StoreId != null).Select(x => x.StoreId!).ToArray());
                     // Reject a forbidden role before looking up any target resource.
                     if (!workspace.Allows(operation)) return await Deny(SelectionResult.Invalid, row.StaffId);
+                    if (access.Work is { } work)
+                    {
+                        if (workspace.Role != "counter" || current.Length != 1 || workspace.Stores.Length != 1)
+                            return await Deny(SelectionResult.Invalid, row.StaffId);
+                        row.LastSeen = now;
+                        var outcome = await work.Run(workspace, current[0].Id);
+                        if (work.Clearance)
+                        {
+                            // An unavailable audit sink must never resurrect the last customer.
+                            await db.SaveChangesAsync();
+                            await transaction.CommitAsync();
+                        }
+                        if (!await audit.Write(reference, operation.ToString(), outcome.Success ? "success" : "denied",
+                            outcome.Reason, row.StaffId, row.SelectedRole, JsonSerializer.Serialize(previous)))
+                            return SelectionResult.AuditUnavailable;
+                        if (!work.Clearance)
+                        {
+                            try { await transaction.CommitAsync(); }
+                            catch (Exception ex) when (ex is System.Data.Common.DbException or InvalidOperationException)
+                            {
+                                log.LogError("Reconcile customer transaction {Reference}", reference);
+                                return SelectionResult.Uncertain;
+                            }
+                        }
+                        access.Response = outcome.Response;
+                        return SelectionResult.Current;
+                    }
                     var scope = workspace.Scope(operation, await access.Resolve!());
                     if (scope == null) return await Deny(SelectionResult.Invalid, row.StaffId);
                     access.Scope = new AuthorisedScope(workspace, scope);
@@ -173,6 +204,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                 return await Deny(SelectionResult.Invalid, row.StaffId);
 
             // The MySQL FK on selected_role requires old links gone before the role changes.
+            (await db.Set<SessionEncounter>().FindAsync(row.SessionId))?.Clear();
             db.RemoveRange(links);
             await db.SaveChangesAsync();
             row.SelectedRole = next[0].Role;

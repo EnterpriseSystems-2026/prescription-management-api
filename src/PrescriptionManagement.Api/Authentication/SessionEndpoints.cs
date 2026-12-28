@@ -18,7 +18,7 @@ internal sealed class BrowserBinding : IAntiforgeryAdditionalDataProvider
         GetAdditionalData(context) == additionalData;
 }
 
-internal static class SessionEndpoints
+internal static partial class SessionEndpoints
 {
     internal const string Cookie = "__Host-pms";
     private static readonly JsonSerializerOptions Input = new()
@@ -37,6 +37,8 @@ internal static class SessionEndpoints
             throw new InvalidOperationException("Invalid session limits.");
         services.AddSingleton(limits);
         services.AddSingleton<Admission>();
+        services.AddSingleton<CustomerWindow>();
+        services.AddScoped<CustomerFlow>();
         services.AddSingleton<CredentialVerifier>();
         services.AddScoped<SessionService>();
         services.AddScoped<GrantSelectionStore>();
@@ -66,6 +68,7 @@ internal static class SessionEndpoints
 
     public static void MapStaffSessions(this WebApplication app)
     {
+        MapCustomerRoutes(app);
         var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
@@ -134,6 +137,17 @@ internal static class SessionEndpoints
             var metadata = http.GetEndpoint()?.Metadata;
             if (metadata?.GetMetadata<SessionRoute>() == null)
             {
+                if (metadata?.GetMetadata<CustomerRoute>() is { } route)
+                {
+                    if (!Version(http, out var context))
+                    {
+                        await Failure(http, 400, "invalidRequest").ExecuteAsync(http);
+                        return;
+                    }
+                    http.Features.Set(new CustomerCall(route.Operation, context));
+                    await next(http);
+                    return;
+                }
                 var policy = metadata?.GetMetadata<WorkspacePolicy>();
                 if (policy == null || !Version(http, out var version))
                 {

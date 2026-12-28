@@ -59,4 +59,11 @@ public sealed class SessionEncounter
     public string? AssignmentId { get; set; }
     public int? RequestRevision { get; set; }
     public long? IdentityVersion { get; set; }
+
+    internal void Clear()
+    {
+        LookupGeneration = checked(LookupGeneration + 1);
+        AssignmentId = VerificationId = RequestId = null;
+        IdentityVersion = RequestRevision = null;
+    }
 }
