@@ -18,7 +18,7 @@ public sealed class SessionPersistenceTests
         Assert.Contains("20261228081102_SessionPersistence", db.Database.GetMigrations());
     }
 
-    private sealed class DisposableMySqlFactAttribute : FactAttribute
+    public sealed class DisposableMySqlFactAttribute : FactAttribute
     {
         public DisposableMySqlFactAttribute()
         {
@@ -30,7 +30,7 @@ public sealed class SessionPersistenceTests
     private static string Required(string key) =>
         Environment.GetEnvironmentVariable("PMS_TEST_" + key) ?? throw new InvalidOperationException(key);
 
-    private static PrescriptionContext Open(string suffix)
+    internal static PrescriptionContext Open(string suffix)
     {
         var name = Required("DB");
         Assert.Matches(@"\Apmsit[a-f0-9]{16}[ab]\z", name);
@@ -62,19 +62,21 @@ public sealed class SessionPersistenceTests
         using var check = db.Database.GetDbConnection().CreateCommand();
         check.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()";
         Assert.Equal(0L, Convert.ToInt64(check.ExecuteScalar()));
-        db.Database.Migrate();
-        db.Database.Migrate();
+        db.GetService<IMigrator>().Migrate("20261228081102_SessionPersistence");
         Assert.Single(db.Database.GetAppliedMigrations());
+        db.Database.Migrate();
+        db.Database.Migrate();
+        Assert.Equal(2, db.Database.GetAppliedMigrations().Count());
         Assert.Empty(db.Database.GetPendingMigrations());
-        Assert.Equal(8L, Convert.ToInt64(check.ExecuteScalar()));
+        Assert.Equal(9L, Convert.ToInt64(check.ExecuteScalar()));
         if (Required("DB").EndsWith('a'))
         {
             db.GetService<IMigrator>().Migrate(Migration.InitialDatabase);
             Assert.Empty(db.Database.GetAppliedMigrations());
             Assert.Equal(1L, Convert.ToInt64(check.ExecuteScalar()));
             db.Database.Migrate();
-            Assert.Single(db.Database.GetAppliedMigrations());
-            Assert.Equal(8L, Convert.ToInt64(check.ExecuteScalar()));
+            Assert.Equal(2, db.Database.GetAppliedMigrations().Count());
+            Assert.Equal(9L, Convert.ToInt64(check.ExecuteScalar()));
         }
     }
 
