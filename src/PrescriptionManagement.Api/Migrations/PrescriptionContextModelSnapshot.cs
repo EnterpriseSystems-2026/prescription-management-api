@@ -209,6 +209,48 @@ namespace PrescriptionManagement.Api.Migrations
                     b.ToTable("staff", (string)null);
                 });
 
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.StaffAccount", b =>
+                {
+                    b.Property<string>("IdentityRef")
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
+                        .HasColumnName("identity_ref")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("enabled");
+
+                    b.Property<string>("NormalizedUserName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)")
+                        .HasColumnName("normalized_user_name")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("PasswordHash")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)")
+                        .HasColumnName("password_hash");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("security_stamp")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.HasKey("IdentityRef")
+                        .HasName("pk_staff_accounts");
+
+                    b.HasIndex("NormalizedUserName")
+                        .IsUnique()
+                        .HasDatabaseName("uq_staff_accounts_normalized_user_name");
+
+                    b.ToTable("staff_accounts", (string)null);
+                });
+
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.StaffAssignment", b =>
                 {
                     b.Property<string>("AssignmentId")
