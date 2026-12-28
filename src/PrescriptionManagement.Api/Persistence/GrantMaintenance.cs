@@ -13,7 +13,7 @@ public sealed class GrantMaintenance(PrescriptionContext db)
         value.Kind == DateTimeKind.Utc && value.Year >= 1000 && value.Ticks % 10 == 0;
 
     // Provision only references that the workspace contract can round-trip.
-    private static bool IsIdentifier(string? value) =>
+    internal static bool IsIdentifier(string? value) =>
         value is { Length: >= 1 and <= 64 } && char.IsAsciiLetterOrDigit(value[0]) &&
         value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 

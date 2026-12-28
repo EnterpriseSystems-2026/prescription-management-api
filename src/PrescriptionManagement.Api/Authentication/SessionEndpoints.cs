@@ -39,6 +39,7 @@ internal static class SessionEndpoints
         services.AddSingleton<Admission>();
         services.AddSingleton<CredentialVerifier>();
         services.AddScoped<SessionService>();
+        services.AddScoped<GrantSelectionStore>();
         services.AddScoped<AuditWriter>();
         services.AddSingleton<IAntiforgeryAdditionalDataProvider, BrowserBinding>();
         services.AddAntiforgery(o =>
@@ -65,12 +66,40 @@ internal static class SessionEndpoints
 
     public static void MapStaffSessions(this WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions");
+        var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
         group.MapPost("", Login).WithName("login").Accepts<Credentials>("application/json");
         group.MapGet("", (HttpContext http, SessionService service) => service.Read(http)).WithName("getSession");
         group.MapPost("/logout", (HttpContext http, SessionService service) => service.Logout(http)).WithName("logout");
+        group.MapPut("/workspace", ChooseWorkspace).WithName("chooseWorkspace").Accepts<Choice>("application/json");
+    }
+
+    private sealed class SessionRoute { }
+    private sealed record Choice([property: JsonPropertyName("grantIds")] string[]? GrantIds);
+
+    private static bool Version(HttpContext http, out int version) =>
+        int.TryParse(http.Request.Headers["X-Context-Version"].ToString(),
+            System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out version)
+        && version > 0;
+
+    private static async Task<IResult> ChooseWorkspace(HttpContext http, SessionService service)
+    {
+        if (!Version(http, out var version) || !http.Request.HasJsonContentType() || http.Request.ContentLength > 8192)
+            return Failure(http, 400, "invalidRequest");
+        Choice? choice;
+        try
+        {
+            var buffer = new byte[8193];
+            var count = await http.Request.Body.ReadAtLeastAsync(buffer, buffer.Length, false, http.RequestAborted);
+            if (count > 8192) return Failure(http, 400, "invalidRequest");
+            choice = JsonSerializer.Deserialize<Choice>(buffer.AsSpan(0, count), Input);
+        }
+        catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
+        if (choice?.GrantIds is not { Length: >= 1 and <= 100 } ids ||
+            ids.Any(id => !GrantMaintenance.IsIdentifier(id)) || ids.Distinct().Count() != ids.Length)
+            return Failure(http, 422, "invalidInput");
+        return await service.Check(http, version, ids, null) ?? Failure(http, 503, "unavailable");
     }
 
     public static async Task Guard(HttpContext http, RequestDelegate next)
@@ -102,12 +131,22 @@ internal static class SessionEndpoints
                     return;
                 }
             }
-            // No workspace can be active until KAN-41 implements selection and its policy.
-            if (http.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName
-                is not ("getCsrf" or "login" or "getSession" or "logout"))
+            var metadata = http.GetEndpoint()?.Metadata;
+            if (metadata?.GetMetadata<SessionRoute>() == null)
             {
-                await Failure(http, 403, "accessDenied").ExecuteAsync(http);
-                return;
+                var policy = metadata?.GetMetadata<WorkspacePolicy>();
+                if (policy == null || !Version(http, out var version))
+                {
+                    var failure = policy == null ? Failure(http, 403, "accessDenied") : Failure(http, 400, "invalidRequest");
+                    await failure.ExecuteAsync(http);
+                    return;
+                }
+                var denied = await http.RequestServices.GetRequiredService<SessionService>().Check(http, version, null, policy);
+                if (denied != null)
+                {
+                    await denied.ExecuteAsync(http);
+                    return;
+                }
             }
             await next(http);
         }
@@ -150,6 +189,8 @@ internal static class SessionEndpoints
         {
             type = "urn:drugs4u:problem:" + code,
             title = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
-            status, code, correlationId = http.TraceIdentifier
+            status,
+            code,
+            correlationId = http.TraceIdentifier
         }, statusCode: status, contentType: "application/problem+json");
 }

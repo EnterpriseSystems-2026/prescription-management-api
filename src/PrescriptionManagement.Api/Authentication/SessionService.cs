@@ -39,12 +39,15 @@ public sealed class AuditWriter(PrescriptionContext db, TimeProvider clock, ILog
 }
 
 public sealed class SessionService(PrescriptionContext db, TimeProvider clock, SessionLimits limits,
-    CredentialVerifier verifier, Admission throttle, IDataProtectionProvider keys, AuditWriter audit)
+    CredentialVerifier verifier, Admission throttle, IDataProtectionProvider keys, AuditWriter audit, GrantSelectionStore selections)
 {
     private readonly IDataProtector tickets = keys.CreateProtector("Drugs4U.StaffSession.v1");
     private static readonly CookieOptions Options = new()
     {
-        HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/"
+        HttpOnly = true,
+        Secure = true,
+        SameSite = SameSiteMode.Lax,
+        Path = "/"
     };
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
     private static byte[] Digest(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));
@@ -75,8 +78,11 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
         var ticket = tickets.Protect(Guid.NewGuid().ToString("N") + account.SecurityStamp);
         var session = new StaffSession
         {
-            SessionId = Guid.NewGuid().ToString("N"), StaffId = staff.StaffId,
-            TicketDigest = Digest(ticket), LastSeen = now, ExpiresAt = now.AddMinutes(limits.AbsoluteMinutes)
+            SessionId = Guid.NewGuid().ToString("N"),
+            StaffId = staff.StaffId,
+            TicketDigest = Digest(ticket),
+            LastSeen = now,
+            ExpiresAt = now.AddMinutes(limits.AbsoluteMinutes)
         };
         await using var transaction = await db.Database.BeginTransactionAsync();
         var previous = await Find(http);
@@ -113,24 +119,44 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
     private bool Expired(StaffSession session, DateTime now) =>
         session.ExpiresAt <= now || session.LastSeen.AddMinutes(limits.IdleMinutes) <= now;
 
-    public async Task<IResult> Read(HttpContext http)
+    public async Task<IResult> Read(HttpContext http) =>
+        await Check(http, null, null, null) ?? Failure(http, 503, "unavailable");
+
+    internal async Task<IResult?> Check(HttpContext http, int? version, string[]? choice, WorkspacePolicy? policy)
     {
         var row = await Find(http);
         if (row == null || row.RevokedAt != null) return Failure(http, 401, "unauthenticated");
         var staff = await db.Set<Staff>().AsNoTracking().SingleAsync(x => x.StaffId == row.StaffId);
         var stamp = await db.Set<StaffAccount>().Where(x => x.IdentityRef == staff.IdentityRef && x.Enabled)
             .Select(x => x.SecurityStamp).SingleOrDefaultAsync();
-        var now = Now;
-        if (Expired(row, now) || !MatchesStamp(http.Request.Cookies[Cookie]!, stamp))
+        if (Expired(row, Now) || !MatchesStamp(http.Request.Cookies[Cookie]!, stamp))
         {
-            await Revoke(http, row, Expired(row, now) ? "expired" : "invalidated");
+            await Revoke(http, row, Expired(row, Now) ? "expired" : "invalidated");
             return Failure(http, 401, "unauthenticated");
         }
-        if (row.SelectedRole != "none") return Failure(http, 403, "contextRevoked");
-        var view = await Describe(row, staff, now);
-        if (!await audit.Write(http.TraceIdentifier, "session", "success", "read", row.StaffId))
-            return Failure(http, 503, "auditUnavailable");
-        return Results.Ok(view);
+
+        var ticket = choice == null ? null : tickets.Protect(Guid.NewGuid().ToString("N") + stamp);
+        var key = new SelectionKey(row.StaffId, row.SessionId, row.TicketDigest, version ?? row.ContextVersion);
+        db.Entry(row).State = EntityState.Detached;
+        var access = new SessionAccess(stamp!, limits.IdleMinutes, policy?.Operation,
+            policy == null ? null : () => policy.Resolve(http));
+        var result = await selections.Apply(key, http.TraceIdentifier, choice, ticket == null ? null : Digest(ticket), access);
+        switch (result)
+        {
+            case SelectionResult.Changed:
+                http.Response.Cookies.Append(Cookie, ticket!, Options);
+                return Results.Ok(access.View);
+            case SelectionResult.Current:
+                if (policy == null) return Results.Ok(access.View);
+                if (access.Scope == null) return Failure(http, 403, "accessDenied");
+                http.Features.Set(access.Scope);
+                return null;
+            case SelectionResult.Cleared: return Failure(http, 403, "contextRevoked");
+            case SelectionResult.Stale: return Failure(http, 409, "staleContext");
+            case SelectionResult.Inactive: return Failure(http, 401, "unauthenticated");
+            case SelectionResult.AuditUnavailable: return Failure(http, 503, "auditUnavailable");
+            default: return Failure(http, 403, "accessDenied");
+        }
     }
 
     public async Task<IResult> Logout(HttpContext http)
@@ -168,8 +194,12 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
             throw new InvalidOperationException("Ambiguous or oversized grant set.");
         return new
         {
-            staff.StaffId, staff.DisplayName, row.ContextVersion, grants,
-            active = Array.Empty<string>(), expiresAt = DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)
+            staff.StaffId,
+            staff.DisplayName,
+            row.ContextVersion,
+            grants,
+            active = Array.Empty<string>(),
+            expiresAt = DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)
         };
     }
 }
