@@ -1,9 +1,10 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace PrescriptionManagement.Api.Persistence;
 
-public sealed class PrescriptionContext(DbContextOptions<PrescriptionContext> options) : DbContext(options)
+public sealed partial class PrescriptionContext(DbContextOptions<PrescriptionContext> options) : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder model)
     {
@@ -91,6 +92,7 @@ public sealed class PrescriptionContext(DbContextOptions<PrescriptionContext> op
         audit.HasIndex(x => new { x.Action, x.AtUtc, x.EventId });
         audit.HasIndex(x => x.CorrelationId);
 
+        MapCustomers(model);
         foreach (var entity in model.Model.GetEntityTypes())
         {
             var table = entity.GetTableName();
@@ -108,8 +110,9 @@ public sealed class PrescriptionContext(DbContextOptions<PrescriptionContext> op
             foreach (var key in entity.GetKeys())
                 key.SetName((key.IsPrimaryKey() ? "pk_" : "uq_owner_") + table);
             foreach (var index in entity.GetIndexes())
-                index.SetDatabaseName((index.IsUnique ? "uq_" : "ix_") + table + "_" +
-                    string.Join("_", index.Properties.Select(p => Snake(p.Name))));
+                if (index.FindAnnotation(RelationalAnnotationNames.Name) == null)
+                    index.SetDatabaseName((index.IsUnique ? "uq_" : "ix_") + table + "_" +
+                        string.Join("_", index.Properties.Select(p => Snake(p.Name))));
             foreach (var fk in entity.GetForeignKeys())
             {
                 if (fk.PrincipalEntityType.ClrType != typeof(StaffSession))
