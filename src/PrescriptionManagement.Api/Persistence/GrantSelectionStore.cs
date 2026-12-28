@@ -10,6 +10,17 @@ public enum SelectionResult { Current, Changed, Invalid, Stale, Inactive, Cleare
 
 public sealed record SelectionKey(string StaffId, string SessionId, byte[] Digest, long Version);
 
+internal sealed class SessionAccess(string stamp, int idleMinutes, Operation? operation,
+    Func<Task<AccessTarget>>? resolve)
+{
+    public string Stamp => stamp;
+    public int IdleMinutes => idleMinutes;
+    public Operation? Operation => operation;
+    public Func<Task<AccessTarget>>? Resolve => resolve;
+    public AuthorisedScope? Scope { get; set; }
+    public object? View { get; set; }
+}
+
 // Database boundary only. Callers supply the authenticated session key and a fresh replacement digest.
 // An isolated context prevents unrelated tracked changes being committed with a scope event.
 public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clock, ILogger<AuditWriter> log)
@@ -24,8 +35,8 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
         IReadOnlyCollection<string> ids, byte[] replacement) =>
         Apply(key, reference, ids.ToArray(), replacement.ToArray());
 
-    private async Task<SelectionResult> Apply(SelectionKey key, string reference,
-        string[]? requested, byte[]? replacement)
+    internal async Task<SelectionResult> Apply(SelectionKey key, string reference,
+        string[]? requested, byte[]? replacement, SessionAccess? access = null)
     {
         if (db.ChangeTracker.Entries().Any()) throw new InvalidOperationException("Use an isolated selection context.");
         await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
@@ -43,14 +54,33 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
 
             async Task<SelectionResult> Deny(SelectionResult result, string? actor)
             {
-                if (!await audit.Write(reference, "workspace", "denied", result.ToString(), actor))
+                if (!await audit.Write(reference, access?.Operation?.ToString() ?? "workspace",
+                    "denied", result.ToString(), actor, actor == null ? null : row?.SelectedRole))
                     return SelectionResult.AuditUnavailable;
                 await transaction.CommitAsync();
                 return result;
             }
 
-            if (row == null || row.RevokedAt != null || now >= row.ExpiresAt || !row.TicketDigest.SequenceEqual(key.Digest))
+            if (row == null || row.RevokedAt != null || !row.TicketDigest.SequenceEqual(key.Digest))
                 return await Deny(SelectionResult.Inactive, null);
+
+            if (access != null)
+            {
+                var accounts = await db.Set<StaffAccount>().FromSql(
+                    $"SELECT * FROM staff_accounts WHERE identity_ref = {owner[0].IdentityRef} FOR SHARE")
+                    .AsNoTracking().ToListAsync();
+                now = clock.GetUtcNow().UtcDateTime;
+                if (now >= row.ExpiresAt || row.LastSeen.AddMinutes(access.IdleMinutes) <= now ||
+                    accounts.SingleOrDefault() is not { Enabled: true } account || account.SecurityStamp != access.Stamp)
+                {
+                    row.RevokedAt = now;
+                    await db.SaveChangesAsync();
+                    await transaction.CommitAsync();
+                    await audit.Write(reference, "session", "revoked", "invalidated", row.StaffId);
+                    return SelectionResult.Inactive;
+                }
+            }
+            else if (now >= row.ExpiresAt) return await Deny(SelectionResult.Inactive, null);
 
             var links = await db.Set<SessionAssignment>().Where(x => x.SessionId == row.SessionId)
                 .OrderBy(x => x.AssignmentId).ToListAsync();
@@ -95,7 +125,48 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                     oldRole, JsonSerializer.Serialize(previous)) ? SelectionResult.Cleared : SelectionResult.AuditUnavailable;
             }
             if (row.ContextVersion != key.Version) return await Deny(SelectionResult.Stale, row.StaffId);
-            if (requested == null) return current == null ? SelectionResult.Inactive : SelectionResult.Current;
+            void SetView(Grant[] selected)
+            {
+                if (access == null) return;
+                access.View = new
+                {
+                    row.StaffId,
+                    owner[0].DisplayName,
+                    row.ContextVersion,
+                    grants = grants.Select(x => new { grantId = x.Id, x.Role, x.StoreId }),
+                    active = selected.Select(x => x.Id),
+                    expiresAt = DateTime.SpecifyKind(row.ExpiresAt, DateTimeKind.Utc)
+                };
+            }
+
+            if (requested == null)
+            {
+                if (access == null) return current == null ? SelectionResult.Inactive : SelectionResult.Current;
+                var action = "session";
+                if (access.Operation is { } operation)
+                {
+                    if (current == null) return await Deny(SelectionResult.Invalid, row.StaffId);
+                    var workspace = new Workspace(row.SessionId, row.StaffId, row.ContextVersion,
+                        row.SelectedRole, current.Where(x => x.StoreId != null).Select(x => x.StoreId!).ToArray());
+                    // Reject a forbidden role before looking up any target resource.
+                    if (!workspace.Allows(operation)) return await Deny(SelectionResult.Invalid, row.StaffId);
+                    var scope = workspace.Scope(operation, await access.Resolve!());
+                    if (scope == null) return await Deny(SelectionResult.Invalid, row.StaffId);
+                    access.Scope = new AuthorisedScope(workspace, scope);
+                    action = operation.ToString();
+                    row.LastSeen = now;
+                }
+                else
+                {
+                    if (grants.Count > 100 || grants.DistinctBy(x => x.Id).Count() != grants.Count)
+                        return await Deny(SelectionResult.Invalid, row.StaffId);
+                    SetView(current ?? []);
+                }
+                if (!await audit.Write(reference, action, "success", "read", row.StaffId,
+                    row.SelectedRole, JsonSerializer.Serialize(previous))) return SelectionResult.AuditUnavailable;
+                await transaction.CommitAsync();
+                return SelectionResult.Current;
+            }
 
             var next = Resolve(requested);
             if (next == null || replacement is not { Length: 32 } || replacement.SequenceEqual(row.TicketDigest))
@@ -108,6 +179,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
             row.GrantId = row.SelectedRole == "administrator" ? next[0].Id : null;
             row.ContextVersion++;
             row.TicketDigest = replacement;
+            if (access != null) row.LastSeen = now;
             await db.SaveChangesAsync();
             if (row.GrantId == null)
                 foreach (var grant in next)
@@ -121,6 +193,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
             if (!await audit.Write(reference, "workspace", "changed", "selection", row.StaffId,
                 row.SelectedRole, JsonSerializer.Serialize(next))) return SelectionResult.AuditUnavailable;
             await transaction.CommitAsync();
+            SetView(next);
             return SelectionResult.Changed;
         }
         finally { db.ChangeTracker.Clear(); }
