@@ -86,7 +86,11 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
         };
         await using var transaction = await db.Database.BeginTransactionAsync();
         var previous = await Find(http);
-        if (previous is { RevokedAt: null }) previous.RevokedAt = now;
+        if (previous is { RevokedAt: null })
+        {
+            previous.RevokedAt = now;
+            (await db.Set<SessionEncounter>().FindAsync(previous.SessionId))?.Clear();
+        }
         var view = await Describe(session, staff, now);
         db.Add(session);
         if (!await audit.Write(http.TraceIdentifier, "login", "success", "verified", staff.StaffId))
@@ -122,7 +126,8 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
     public async Task<IResult> Read(HttpContext http) =>
         await Check(http, null, null, null) ?? Failure(http, 503, "unavailable");
 
-    internal async Task<IResult?> Check(HttpContext http, int? version, string[]? choice, WorkspacePolicy? policy)
+    internal async Task<IResult?> Check(HttpContext http, int? version, string[]? choice, WorkspacePolicy? policy,
+        CounterWork? work = null)
     {
         var row = await Find(http);
         if (row == null || row.RevokedAt != null) return Failure(http, 401, "unauthenticated");
@@ -138,8 +143,9 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
         var ticket = choice == null ? null : tickets.Protect(Guid.NewGuid().ToString("N") + stamp);
         var key = new SelectionKey(row.StaffId, row.SessionId, row.TicketDigest, version ?? row.ContextVersion);
         db.Entry(row).State = EntityState.Detached;
-        var access = new SessionAccess(stamp!, limits.IdleMinutes, policy?.Operation,
-            policy == null ? null : () => policy.Resolve(http));
+        var access = new SessionAccess(stamp!, limits.IdleMinutes, work?.Operation ?? policy?.Operation,
+            policy == null ? null : () => policy.Resolve(http))
+        { Work = work };
         var result = await selections.Apply(key, http.TraceIdentifier, choice, ticket == null ? null : Digest(ticket), access);
         switch (result)
         {
@@ -147,16 +153,36 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
                 http.Response.Cookies.Append(Cookie, ticket!, Options);
                 return Results.Ok(access.View);
             case SelectionResult.Current:
+                if (work != null) return access.Response;
                 if (policy == null) return Results.Ok(access.View);
                 if (access.Scope == null) return Failure(http, 403, "accessDenied");
                 http.Features.Set(access.Scope);
                 return null;
+            case SelectionResult.Uncertain: return Failure(http, 503, "outcomeUnknown");
             case SelectionResult.Cleared: return Failure(http, 403, "contextRevoked");
             case SelectionResult.Stale: return Failure(http, 409, "staleContext");
             case SelectionResult.Inactive: return Failure(http, 401, "unauthenticated");
             case SelectionResult.AuditUnavailable: return Failure(http, 503, "auditUnavailable");
             default: return Failure(http, 403, "accessDenied");
         }
+    }
+
+    internal async Task<IResult> RecoverClearance(HttpContext http)
+    {
+        // The failed lookup transaction has been disposed. Revoke independently if storage is reachable.
+        try
+        {
+            db.ChangeTracker.Clear();
+            var row = await Find(http);
+            if (row is { RevokedAt: null }) await Revoke(http, row, "clearanceFailed");
+        }
+        catch (Exception)
+        {
+            http.RequestServices.GetRequiredService<ILogger<SessionService>>()
+                .LogError("Reconcile failed encounter clearance {Reference}", http.TraceIdentifier);
+        }
+        http.Response.Cookies.Delete(Cookie, Options);
+        return Failure(http, 503, "unavailable");
     }
 
     public async Task<IResult> Logout(HttpContext http)
@@ -172,6 +198,8 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
     {
         // Commit invalidation independently so an audit failure cannot restore access.
         row.RevokedAt = Now;
+        await db.SaveChangesAsync();
+        (await db.Set<SessionEncounter>().FindAsync(row.SessionId))?.Clear();
         await db.SaveChangesAsync();
         http.Response.Cookies.Delete(Cookie, Options);
         await audit.Write(http.TraceIdentifier, "session", "revoked", reason, row.StaffId);
