@@ -65,7 +65,7 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Api --
 dotnet test --no-build
 ```
 
-Five integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Six integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
 1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX and REFERENCES on that schema. Only a needs temporary DROP for the empty rollback test. Run `dotnet test --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
@@ -73,7 +73,8 @@ Five integration tests skip without a disposable target. Run each filter separat
 4. For the HTTP run reduce r to SELECT on staff, stores, staff_assignments and organisation_grants. Add SELECT on staff_accounts. Remove UPDATE on session_assignments. Preserve staff_sessions CRUD and audit INSERT only. Use the same fixture and run `dotnet test --no-build --filter FullyQualifiedName~SessionHttpRoundTrip`. The test uses an in-process HTTPS test host, synthetic accounts, a controllable clock and an injected audit outage. Expect no live sessions at the end.
 5. Keep the restricted grants from step 4. Run `dotnet test --no-build --filter FullyQualifiedName~GrantIntegrityRoundTrip` on the same disposable target. This uses stores A and B plus the S010 fixture. It adds S049, races overlapping grants and session writes, simulates failed audit persistence and removes its test session. Expect four committed selection events and no surviving session49 links. Never run this suite against pms_dev.
 6. Keep the same runtime grants. Run `dotnet test --no-build --filter FullyQualifiedName~WorkspaceHttpRoundTrip`. Test-only routes exercise cross-store policies. Expect ten additional committed workspace changes and zero live sessions. No fixture handlers are mapped in the API.
-7. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
+7. For KAN-53 grant r SELECT on customers, allergies and customer_conditions, SELECT and INSERT on prescription_requests and verifications, and SELECT, INSERT and UPDATE on session_encounters. Run `dotnet test --no-build --filter FullyQualifiedName~CustomerPersistenceRoundTrip`. The migration identity loads only synthetic fixtures on this disposable schema. Expect four customers, one request and pass, zero encounter rows and no live session. Confirm runtime customer updates, verification updates/deletes, request updates and direct slot deletion are denied. Repeat on a fresh target only.
+8. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
 
@@ -88,6 +89,12 @@ After login refresh antiforgery proof. Send PUT /api/v1/session/workspace with t
 Declare WorkspacePolicy on each protected operation. Resolve the actual resource store, request revision and encounter from trusted storage. Use the returned AuthorisedScope.Stores to limit the query before counts and pagination. For organisation-wide reports the resolver must expand the actual store list. Never infer a wildcard from an empty list. Unclassified routes under /api/v1 are denied.
 
 The guard checks entry to an operation. Future business writes must recheck authority under their own transaction before commit and record the actual outcome. Clinical matching must bind the stored encounter to the current session, version, store, request, customer and revision. Switching invalidates previous bindings through the version change.
+
+## KAN-53 · Customer persistence
+
+Review the incremental script with `dotnet tool run dotnet-ef migrations script StaffCredentials CustomerPersistence -p src/PrescriptionManagement.Api --no-build`. The third migration adds six tables (15 including migration history). IDs and codes use explicit binary collation in the migration because this MySQL provider omits it from generated SQL when given just the collation annotation. Review future scripts before applying them.
+
+Use tracked EF updates for identity edits, loading the customer first and saving all changes to that customer together once per transaction. Only the separate fixture writer may change customer data in this test configuration. Raw SQL or bulk updates bypass version stamping. Runtime cannot edit registrations. One slot per session retains its generation when cleared. Its five binding fields move together. The composite FK checks the event, request, revision and checking assignment. The application must still check the live grant, active registration, successful check type and outcome, current versions and expiry before allowing access. No customer routes, verification rate limiter or automatic seed are included.
 
 ## Project references
 
