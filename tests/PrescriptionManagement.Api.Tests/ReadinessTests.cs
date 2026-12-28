@@ -30,14 +30,14 @@ public sealed class ReadinessTests : IClassFixture<WebApplicationFactory<Program
     }
 
     [Fact]
-    public async Task DevelopmentDocumentDescribesOnlyReadinessAsync()
+    public async Task DevelopmentDocumentDescribesReadinessAndSessionsAsync()
     {
         using var client = CreateClient("Development");
         using var document = JsonDocument.Parse(await client.GetStreamAsync("/openapi/v1.json"));
 
-        var operation = Assert.Single(document.RootElement.GetProperty("paths").EnumerateObject());
-        Assert.Equal("/health/ready", operation.Name);
-        Assert.True(operation.Value.GetProperty("get").GetProperty("responses").TryGetProperty("200", out _));
+        var paths = document.RootElement.GetProperty("paths");
+        Assert.True(paths.GetProperty("/health/ready").GetProperty("get").GetProperty("responses").TryGetProperty("200", out _));
+        Assert.True(paths.GetProperty("/api/v1/session").TryGetProperty("post", out _));
     }
 
     [Theory]

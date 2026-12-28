@@ -1,4 +1,7 @@
+using PrescriptionManagement.Api.Authentication;
+
 var builder = WebApplication.CreateBuilder(args);
+builder.AddStaffSessions();
 builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
 builder.Services.AddProblemDetails(options =>
@@ -15,6 +18,8 @@ var app = builder.Build();
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.Use(SessionEndpoints.Guard);
+app.MapStaffSessions();
 
 if (app.Environment.IsDevelopment())
 {

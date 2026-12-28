@@ -14,6 +14,14 @@ public sealed class PrescriptionContext(DbContextOptions<PrescriptionContext> op
         staff.HasIndex(x => x.IdentityRef).IsUnique();
         staff.Property(x => x.DisplayName).HasMaxLength(150);
 
+        var account = model.Entity<StaffAccount>();
+        account.ToTable("staff_accounts");
+        account.HasKey(x => x.IdentityRef);
+        account.Property(x => x.IdentityRef).HasMaxLength(255).UseCollation("utf8mb4_0900_bin");
+        account.Property(x => x.NormalizedUserName).HasMaxLength(128).UseCollation("utf8mb4_0900_bin");
+        account.HasIndex(x => x.NormalizedUserName).IsUnique();
+        account.Property(x => x.PasswordHash).HasMaxLength(512);
+
         var store = model.Entity<Store>();
         store.ToTable("stores");
         store.HasKey(x => x.StoreId);

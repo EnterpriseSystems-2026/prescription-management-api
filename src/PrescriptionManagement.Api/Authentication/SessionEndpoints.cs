@@ -1,0 +1,155 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.EntityFrameworkCore;
+using MySql.Data.MySqlClient;
+using PrescriptionManagement.Api.Persistence;
+
+namespace PrescriptionManagement.Api.Authentication;
+
+internal sealed class BrowserBinding : IAntiforgeryAdditionalDataProvider
+{
+    public string GetAdditionalData(HttpContext context) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(context.Request.Cookies[SessionEndpoints.Cookie] ?? "")));
+
+    public bool ValidateAdditionalData(HttpContext context, string additionalData) =>
+        GetAdditionalData(context) == additionalData;
+}
+
+internal static class SessionEndpoints
+{
+    internal const string Cookie = "__Host-pms";
+    private static readonly JsonSerializerOptions Input = new()
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        AllowDuplicateProperties = false
+    };
+
+    public static void AddStaffSessions(this WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        services.AddSingleton(TimeProvider.System);
+        var limits = builder.Configuration.GetSection("Sessions").Get<SessionLimits>() ?? new();
+        if (limits.IdleMinutes < 1 || limits.AbsoluteMinutes < limits.IdleMinutes ||
+            limits.Failures < 1 || limits.AttemptsPerMinute < 1)
+            throw new InvalidOperationException("Invalid session limits.");
+        services.AddSingleton(limits);
+        services.AddSingleton<Admission>();
+        services.AddSingleton<CredentialVerifier>();
+        services.AddScoped<SessionService>();
+        services.AddScoped<AuditWriter>();
+        services.AddSingleton<IAntiforgeryAdditionalDataProvider, BrowserBinding>();
+        services.AddAntiforgery(o =>
+        {
+            o.HeaderName = "X-CSRF-Token";
+            o.SuppressReadingTokenFromFormBody = true;
+            o.Cookie.Name = "__Host-pms-csrf";
+            o.Cookie.Path = "/";
+            o.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            o.Cookie.HttpOnly = true;
+            o.Cookie.SameSite = SameSiteMode.Strict;
+        });
+        services.AddDbContext<PrescriptionContext>((sp, options) =>
+        {
+            var raw = sp.GetRequiredService<IConfiguration>().GetConnectionString("Pms");
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            var db = new MySqlConnectionStringBuilder(raw);
+            if (db.SslMode is not (MySqlSslMode.VerifyCA or MySqlSslMode.VerifyFull)
+                || db.UserID is "root" or "pms_migrate" || string.IsNullOrEmpty(db.Password))
+                throw new InvalidOperationException("Use a restricted TLS runtime connection.");
+            options.UseMySQL(raw);
+        });
+    }
+
+    public static void MapStaffSessions(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions");
+        group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
+            Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
+        group.MapPost("", Login).WithName("login").Accepts<Credentials>("application/json");
+        group.MapGet("", (HttpContext http, SessionService service) => service.Read(http)).WithName("getSession");
+        group.MapPost("/logout", (HttpContext http, SessionService service) => service.Logout(http)).WithName("logout");
+    }
+
+    public static async Task Guard(HttpContext http, RequestDelegate next)
+    {
+        if (!http.Request.Path.StartsWithSegments("/api/v1"))
+        {
+            await next(http);
+            return;
+        }
+        http.TraceIdentifier = Guid.NewGuid().ToString("N");
+        http.Response.Headers.CacheControl = "no-store";
+        try
+        {
+            var request = http.Request;
+            if (!request.IsHttps)
+            {
+                await Failure(http, 400, "invalidRequest").ExecuteAsync(http);
+                return;
+            }
+            if (!HttpMethods.IsGet(request.Method) && !HttpMethods.IsHead(request.Method))
+            {
+                var origin = http.RequestServices.GetRequiredService<IConfiguration>()["Sessions:Origin"];
+                if (!Uri.TryCreate(origin, UriKind.Absolute, out var expected) || expected.Scheme != "https" ||
+                    origin != expected.GetLeftPart(UriPartial.Authority) || request.Headers.Origin.ToString() != origin ||
+                    request.Headers["X-CSRF-Token"].ToString().Length is < 1 or > 512 ||
+                    !await http.RequestServices.GetRequiredService<IAntiforgery>().IsRequestValidAsync(http))
+                {
+                    await Failure(http, 403, "accessDenied").ExecuteAsync(http);
+                    return;
+                }
+            }
+            // No workspace can be active until KAN-41 implements selection and its policy.
+            if (http.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName
+                is not ("getCsrf" or "login" or "getSession" or "logout"))
+            {
+                await Failure(http, 403, "accessDenied").ExecuteAsync(http);
+                return;
+            }
+            await next(http);
+        }
+        catch (Exception) when (!http.Response.HasStarted && !http.RequestAborted.IsCancellationRequested)
+        {
+            http.RequestServices.GetRequiredService<ILogger<SessionService>>()
+                .LogError("Session operation unavailable. Reference {Reference}", http.TraceIdentifier);
+            http.Response.Headers.Remove("Set-Cookie");
+            await Failure(http, 503, "unavailable").ExecuteAsync(http);
+        }
+    }
+
+    private static async Task<IResult> Login(HttpContext http, SessionService service)
+    {
+        if (!http.Request.HasJsonContentType() || http.Request.ContentLength > 8192)
+            return Failure(http, 400, "invalidRequest");
+        Credentials? body;
+        try
+        {
+            var buffer = new byte[8193];
+            var size = await http.Request.Body.ReadAtLeastAsync(buffer, buffer.Length, false, http.RequestAborted);
+            if (size > 8192) return Failure(http, 400, "invalidRequest");
+            body = JsonSerializer.Deserialize<Credentials>(buffer.AsSpan(0, size), Input);
+        }
+        catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
+        if (body == null || string.IsNullOrWhiteSpace(body.Username) || body.Username.Length > 128 ||
+            body.Password is not { Length: >= 1 and <= 256 })
+            return Failure(http, 422, "invalidInput");
+        return await service.Login(http, body.Username, body.Password);
+    }
+
+    private sealed class Credentials
+    {
+        [JsonPropertyName("username")] public string? Username { get; set; }
+        [JsonPropertyName("password")] public string? Password { get; set; }
+    }
+
+    internal static IResult Failure(HttpContext http, int status, string code) =>
+        Results.Json(new
+        {
+            type = "urn:drugs4u:problem:" + code,
+            title = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
+            status, code, correlationId = http.TraceIdentifier
+        }, statusCode: status, contentType: "application/problem+json");
+}
