@@ -10,15 +10,20 @@ public sealed record GrantPeriod(string Id, string StaffId, string Role, string?
 public sealed class GrantMaintenance(PrescriptionContext db)
 {
     private static bool IsInstant(DateTime value) =>
-        value.Kind == DateTimeKind.Utc && value.Ticks % 10 == 0;
+        value.Kind == DateTimeKind.Utc && value.Year >= 1000 && value.Ticks % 10 == 0;
+
+    // Provision only references that the workspace contract can round-trip.
+    private static bool IsIdentifier(string? value) =>
+        value is { Length: >= 1 and <= 64 } && char.IsAsciiLetterOrDigit(value[0]) &&
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 
     public async Task<bool> AddAsync(GrantPeriod period)
     {
         var organisation = period.Role == "administrator";
         if (!IsInstant(period.From) || period.Until is DateTime end && (!IsInstant(end) || end <= period.From)
-            || string.IsNullOrWhiteSpace(period.Id) || string.IsNullOrWhiteSpace(period.StaffId)
+            || !IsIdentifier(period.Id) || !IsIdentifier(period.StaffId)
             || (organisation ? period.StoreId != null :
-                period.Role is not ("counter" or "inventory" or "manager") || string.IsNullOrWhiteSpace(period.StoreId)))
+                period.Role is not ("counter" or "inventory" or "manager") || !IsIdentifier(period.StoreId)))
             return false;
 
         return await WithOwnerLock(period.StaffId, async () =>

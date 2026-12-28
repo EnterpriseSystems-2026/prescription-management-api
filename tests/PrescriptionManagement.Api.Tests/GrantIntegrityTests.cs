@@ -33,6 +33,22 @@ public sealed class GrantIntegrityTests
     private static GrantPeriod Period(string id, string role, string? store, int from = 0, int? until = null) =>
         new(id, Owner, role, store, Start.AddMinutes(from), until == null ? null : Start.AddMinutes(until.Value));
 
+    [Fact]
+    public async Task RejectUnusableGrantValuesBeforeDatabaseAccess()
+    {
+        using var db = new DesignTimeFactory().CreateDbContext([]);
+        var writer = new GrantMaintenance(db);
+        var valid = Period("G-1", "counter", "A");
+        foreach (var id in new[] { "bad id", "_prefix", "G\n", new string('x', 65) })
+        {
+            Assert.False(await writer.AddAsync(valid with { Id = id }));
+            Assert.False(await writer.AddAsync(valid with { StaffId = id }));
+            Assert.False(await writer.AddAsync(valid with { StoreId = id }));
+        }
+        Assert.False(await writer.AddAsync(valid with { From = Start.AddTicks(1) }));
+        Assert.False(await writer.AddAsync(valid with { From = DateTime.UnixEpoch.AddYears(-1000) }));
+    }
+
     [DisposableMySqlFact]
     public async Task GrantIntegrityRoundTrip()
     {
