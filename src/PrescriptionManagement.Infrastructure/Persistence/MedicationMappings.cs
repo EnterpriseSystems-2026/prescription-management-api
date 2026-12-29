@@ -46,7 +46,7 @@ public sealed partial class PrescriptionContext
         item.Property(x => x.MedicineNameSnapshot).HasMaxLength(150);
         item.HasOne<PrescriptionRequest>().WithMany().HasForeignKey(x => x.RequestId);
         item.HasOne<Medicine>().WithMany().HasForeignKey(x => x.MedicineId);
-        item.HasIndex(x => new { x.RequestId, x.MedicineId }).IsUnique();
+        item.HasIndex(x => x.RequestId).IsUnique();
         item.HasIndex(x => new { x.MedicineId, x.RequestId });
 
         var completion = model.Entity<Completion>();
