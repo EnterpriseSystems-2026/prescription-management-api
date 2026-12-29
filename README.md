@@ -93,9 +93,9 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Infras
 dotnet test -c Release --no-build
 ```
 
-Eleven integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Fifteen integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
-1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
+1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306 or set PMS_TEST_PORT to the dedicated disposable loopback port. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX and REFERENCES on that schema. Only a needs temporary DROP for the empty rollback test. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
 3. Give r table-level CRUD on staff, stores, staff_assignments, organisation_grants, staff_sessions and session_assignments for fixture setup. Grant only INSERT on audit_events. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~VerifyRuntimeMappings`. Check for one pass per filter, then verify audit read, update, delete and schema alteration fail as r. Expect two retained events and zero sessions before the HTTP run.
 4. For the HTTP run reduce r to SELECT on staff, stores, staff_assignments and organisation_grants. Add SELECT on staff_accounts and SELECT, INSERT and UPDATE on session_encounters before running any session tests. Logout and session replacement clear encounters. Remove UPDATE on session_assignments. Preserve staff_sessions CRUD and audit INSERT only. Use the same fixture and run `dotnet test -c Release --no-build --filter FullyQualifiedName~SessionHttpRoundTrip`. The test uses an in-process HTTPS test host, synthetic accounts, a controllable clock and an injected audit outage. Expect no live sessions at the end.
@@ -107,7 +107,9 @@ Eleven integration tests skip without a disposable target. Run each filter separ
 10. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~HistoryHttpRoundTrip --logger "console;verbosity=detailed"`. The test resets four disposable passwords, changes B to America/New_York, exercises both stores and seeds up to 1,000 prior records for C004. Check PT59 output. Verify zero live sessions and zero bound encounters.
 11. Grant r SELECT only on stock_batches. Verify INSERT, UPDATE and DELETE are denied. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~StockBatchRoundTrip` once. Expect eight stock rows and five medicines. Reconcile A/M101 at 15 physical and 10 eligible, B/M101 at 24 and 24 on 15 January 2027. Check that m cannot delete referenced M104.
 12. With the same grants run `dotnet test -c Release --no-build --filter FullyQualifiedName~StockHttpRoundTrip --logger "console;verbosity=detailed"`. It resets the disposable passwords, grants and revokes a second store for Inventory, and exercises both GET routes with the runtime login. Only the fixture writer adds and removes the 1,000 temporary M103 batches. Check PT55 measurements, eight original batches, no active sessions and no bound encounters.
-13. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
+13. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~OneLineUpgrade` with the step 12 grants. This disposable rehearsal reverses only the index swap, exercises a synthetic conflict and reapplies the migration. Never roll back the earlier table migrations on populated schemas.
+14. Add the [column grants](#kan-65--revision-specific-evidence) on this schema only. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~VerificationIntegrity`, then `dotnet test -c Release --no-build --filter FullyQualifiedName~VerificationConcurrency`, then `dotnet test -c Release --no-build --filter FullyQualifiedName~RequestOperationSlotRoundTrip`. Require InnoDB deadlock detection. Check eight unchanged batches, zero live sessions and no bound encounters.
+15. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
 
@@ -148,7 +150,42 @@ Review the fifth migration with `dotnet tool run dotnet-ef migrations script Med
 
 Inspect the fourth migration using `dotnet tool run dotnet-ef migrations script CustomerPersistence MedicationHistory -p src/PrescriptionManagement.Infrastructure -s src/PrescriptionManagement.Api --configuration Release --no-build`. It adds four tables (19 including migration history). Match parent binary collations explicitly in the SQL. Keep the existing request index on customer, state and request ID.
 
-The snapshot check accepts a null pair or a nonblank name with a nonnegative balance. Completion time requires UTC. Database keys enforce one completion per request and one line per request and medicine. KAN-69 must enforce completion state, same-store confirmation, immutability and movement reconciliation in the write transaction. Until then the partial supply fixtures are disposable only. This migration includes no seed or stock writes.
+The snapshot check accepts a null pair or a nonblank name with a nonnegative balance. Completion time requires UTC. The fourth migration enforces one completion per request and unique request/medicine pairs. KAN-65 tightens the line constraint. KAN-69 must enforce completion state, same-store confirmation, immutability and movement reconciliation in the write transaction. Until then the partial supply fixtures are disposable only. This migration includes no seed or stock writes.
+
+## KAN-65 · Revision-specific evidence
+
+Before upgrading from StockBatches, inspect the foreign keys and indexes with `SHOW CREATE TABLE request_items` and run this preflight on the intended disposable schema.
+
+```sql
+SELECT COUNT(*) AS conflicting_requests
+FROM (
+    SELECT request_id
+    FROM request_items
+    GROUP BY request_id
+    HAVING COUNT(*) > 1
+) AS conflicts;
+```
+
+Stop on a nonzero count. Report only the count and leave every line intact. Review both directions before applying.
+
+```powershell
+dotnet tool run dotnet-ef migrations script StockBatches OneLinePerRequest -p src/PrescriptionManagement.Infrastructure -s src/PrescriptionManagement.Api --configuration Release --no-build
+dotnet tool run dotnet-ef migrations script OneLinePerRequest StockBatches -p src/PrescriptionManagement.Infrastructure -s src/PrescriptionManagement.Api --configuration Release --no-build
+```
+
+The sixth migration swaps the pair key for a unique request key in one InnoDB ALTER. The medicine-first index stays in place. A conflicting insert can still race the preflight, in which case MySQL rejects the change. The reverse ALTER restores pair uniqueness. MySQL commits DDL separately from EF migration history. After an interrupted migration inspect both the actual index and history before continuing.
+
+For the disposable KAN-65 checks only, inspect effective grants first. Keep the step 12 permissions and add the following column grants to the runtime account on the current schema.
+
+| Table | INSERT | UPDATE |
+| --- | --- | --- |
+| request_items | item_id, request_id, medicine_id, units | medicine_id, units |
+| prescription_requests | Existing grant | state, revision, updated_at, operation_generation, operation_id, operation_status |
+
+Use an explicit column list when inserting a line. Preserve item_id and both null completion fields. Retain SELECT and INSERT on verifications, INSERT only on audit_events, existing encounter access and read-only medicines and stock. No runtime permission change is applied by the migration.
+
+[Storage checks and recovery limits](docs/testing/KAN-65-verification.md) · [D1–D4 and acceptance matrix](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/main/05-development-readiness/KAN-7-Product-ID-Verification.md)
+
 
 ## KAN-51 · Counter customer verification
 

@@ -37,6 +37,10 @@ public sealed partial class PrescriptionContext
         request.ToTable("prescription_requests", t =>
         {
             t.HasCheckConstraint("ck_request_revision", "revision > 0");
+            t.HasCheckConstraint("ck_request_operation",
+                "(operation_generation = 0 AND operation_id IS NULL AND operation_status IS NULL) OR " +
+                "(operation_generation > 0 AND operation_id IS NOT NULL AND CHAR_LENGTH(operation_id) = 32 " +
+                "AND operation_status IS NOT NULL AND ((MOD(operation_generation,2) = 1 AND operation_status = 'pending') OR (MOD(operation_generation,2) = 0 AND operation_status IN ('committed','aborted'))))");
             t.HasCheckConstraint("ck_request_dates", "updated_at >= opened_at");
             t.HasCheckConstraint("ck_request_state",
                 "state IN ('draft','pendingId','ready','refused','cancelled','completed')");
@@ -45,6 +49,13 @@ public sealed partial class PrescriptionContext
         request.HasOne<Customer>().WithMany().HasForeignKey(x => x.CustomerId);
         request.HasOne<StaffAssignment>().WithMany().HasForeignKey(x => x.OpenedBy);
         request.Property(x => x.Revision).IsConcurrencyToken();
+        // The slot is private to storage. Ordinary draft inserts omit all three columns.
+        request.Property<long>("OperationGeneration").HasDefaultValue(0L).IsConcurrencyToken();
+        request.Property<string>("OperationId").HasMaxLength(32).UseCollation("utf8mb4_0900_bin")
+            .ValueGeneratedOnAdd();
+        request.Property<string>("OperationStatus").HasMaxLength(9).UseCollation("utf8mb4_0900_bin")
+            .ValueGeneratedOnAdd().IsConcurrencyToken();
+        request.HasIndex("OperationId").IsUnique();
         request.HasIndex(x => new { x.CustomerId, x.State, x.RequestId });
         request.HasIndex(x => new { x.OpenedBy, x.State });
 
