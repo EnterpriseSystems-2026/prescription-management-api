@@ -1,6 +1,9 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/PrescriptionManagement.Api/PrescriptionManagement.Api.csproj" />
+    <Project Path="src/PrescriptionManagement.Application/PrescriptionManagement.Application.csproj" />
+    <Project Path="src/PrescriptionManagement.Domain/PrescriptionManagement.Domain.csproj" />
+    <Project Path="src/PrescriptionManagement.Infrastructure/PrescriptionManagement.Infrastructure.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PrescriptionManagement.Api.Tests/PrescriptionManagement.Api.Tests.csproj" />

@@ -12,4 +12,9 @@
     <PackageReference Include="MySql.EntityFrameworkCore" Version="10.0.12" />
     <PackageReference Include="MySql.Data" Version="26.10.0" />
   </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PrescriptionManagement.Application\PrescriptionManagement.Application.csproj" />
+    <ProjectReference Include="..\PrescriptionManagement.Infrastructure\PrescriptionManagement.Infrastructure.csproj" />
+  </ItemGroup>
 </Project>

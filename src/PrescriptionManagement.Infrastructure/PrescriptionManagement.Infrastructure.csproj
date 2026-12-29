@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="..\PrescriptionManagement.Application\PrescriptionManagement.Application.csproj" />
+    <ProjectReference Include="..\PrescriptionManagement.Domain\PrescriptionManagement.Domain.csproj" />
+  </ItemGroup>
+</Project>
