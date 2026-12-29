@@ -30,7 +30,7 @@ public sealed class VerificationPersistenceTests
         var before = Lines();
         var history = db.Database.GetAppliedMigrations().ToArray();
         migrator.Migrate(Previous);
-        Assert.Equal(history[..^1], db.Database.GetAppliedMigrations());
+        Assert.Equal(history[..^2], db.Database.GetAppliedMigrations());
         Assert.Equal(before, Lines());
 
         // Rehearse the legacy conflict, then deliberately bypass the operator
@@ -43,7 +43,7 @@ public sealed class VerificationPersistenceTests
         var conflicting = Lines();
         Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.Migrate()).Number);
         Assert.Equal(conflicting, Lines());
-        Assert.Equal(history[..^1], db.Database.GetAppliedMigrations());
+        Assert.Equal(history[..^2], db.Database.GetAppliedMigrations());
         // Remove only the synthetic row introduced by this test.
         Assert.Equal(1, db.Database.ExecuteSqlRaw("DELETE FROM request_items WHERE item_id='legacy65'"));
         Assert.Equal(0, Count());
@@ -409,5 +409,144 @@ public sealed class VerificationPersistenceTests
             first.LockRequestForUpdate("race4", default), other.LockRequestForUpdate("race3", default)));
         Assert.Equal(1213, error.Number);
         // Disposing both uncommitted transactions rolls back the survivor too.
+    }
+
+    [Fact]
+    public async Task RequestOperationSlotValidatesInputBeforeDatabaseAccess()
+    {
+        using var db = new DesignTimeFactory().CreateDbContext([]);
+        var store = new RequestOperationStore(db, TimeProvider.System,
+            (_, _) => Task.FromResult<OperationAuthority?>(new("S001", "A1")));
+        var id = Guid.NewGuid();
+        await Assert.ThrowsAsync<ArgumentException>(() => store.Reserve(new("R65", Guid.Empty, 0, 1, "draft", "A1")));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.Reserve(new("R65", id, -2, 1, "draft", "A1")));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.Reserve(new("R65", id, 1, 1, "draft", "A1")));
+        await Assert.ThrowsAsync<ArgumentException>(() => store.Reserve(new("R65", id, long.MaxValue - 1, 1, "draft", "A1")));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => store.Complete(new("R65", id, 0, 1, "draft", "A1"), null!));
+        db.Attach(Request("R65", "draft", 1));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.Reserve(new("R65", id, 0, 1, "draft", "A1")));
+    }
+
+    private static RequestOperationStore SlotStore(PrescriptionContext db, OperationAuthority? authority) =>
+        new(db, TimeProvider.System, (ctx, _) =>
+        {
+            if (authority != null)
+                ctx.Database.ExecuteSqlInterpolated($"SELECT staff_id FROM staff WHERE staff_id={authority.StaffId} FOR SHARE");
+            return Task.FromResult(authority);
+        });
+
+    [DisposableMySqlFact]
+    public async Task RequestOperationSlotRoundTrip()
+    {
+        using var setup = Open("r");
+        using var observer = Open("m");
+        var stock = Stock(observer);
+        var completed = observer.Set<Completion>().Count();
+
+        setup.Add(Request("slot65", "pendingId", 2));
+        setup.SaveChanges();
+        setup.Database.ExecuteSqlRaw("INSERT INTO request_items(item_id,request_id,medicine_id,units) VALUES ('slot65','slot65','M101',1)");
+
+        var auth = new OperationAuthority("S001", "A1");
+
+        // 1. Authority denial leaves the slot untouched.
+        var deniedId = Guid.NewGuid();
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Denied, await SlotStore(db, null).Reserve(new("slot65", deniedId, 0, 2, "pendingId", "A1")));
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Denied, await SlotStore(db, new("S001", "A2")).Reserve(new("slot65", deniedId, 0, 2, "pendingId", "A1")));
+
+        // 2. Normal lifecycle: Reserve -> Pending to contender -> Complete -> Inspect returns Committed.
+        var op1 = Guid.NewGuid();
+        var attempt1 = new RequestAttempt("slot65", op1, 0, 2, "pendingId", "A1");
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Reserved, await SlotStore(db, auth).Reserve(attempt1));
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Pending, await SlotStore(db, auth).Inspect(attempt1));
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Pending, await SlotStore(db, auth).Reserve(new("slot65", Guid.NewGuid(), 0, 2, "pendingId", "A1")));
+
+        using (var db = Open("r"))
+        {
+            Assert.Equal(OperationResult.Committed, await SlotStore(db, auth).Complete(attempt1, (req, _) =>
+            {
+                req.State = "ready";
+                req.UpdatedAt = At.AddSeconds(1);
+                db.Add(Evidence("slot65pass", "slot65", "pass"));
+                return Task.CompletedTask;
+            }));
+        }
+        // Lost-response reconciliation still sees Committed even after state moved to ready.
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Committed, await SlotStore(db, auth).Inspect(attempt1));
+        Assert.Equal("ready", observer.Set<PrescriptionRequest>().AsNoTracking().Single(x => x.RequestId == "slot65").State);
+
+        // 3. Recovery fences a delayed writer BEFORE it has reserved the slot (gen 2 -> 4).
+        var op2 = Guid.NewGuid();
+        var delayedBeforeReserve = new RequestAttempt("slot65", op2, 2, 2, "ready", "A1");
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Aborted, await SlotStore(db, auth).Fence(delayedBeforeReserve));
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Aborted, await SlotStore(db, auth).Inspect(delayedBeforeReserve));
+        // Delayed writer arrives after recovery fence: blocked from reserving (same or different op ID).
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Aborted, await SlotStore(db, auth).Reserve(delayedBeforeReserve));
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Stale, await SlotStore(db, auth).Reserve(new("slot65", Guid.NewGuid(), 2, 2, "ready", "A1")));
+
+        // 4. Recovery fences an in-flight reserved attempt (gen 4 -> 5 -> 6). Delayed Complete must not apply.
+        var op3 = Guid.NewGuid();
+        var inFlight = new RequestAttempt("slot65", op3, 4, 2, "ready", "A1");
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Reserved, await SlotStore(db, auth).Reserve(inFlight));
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Aborted, await SlotStore(db, auth).Fence(inFlight));
+        var applied = false;
+        using (var db = Open("r"))
+        {
+            Assert.Equal(OperationResult.Aborted, await SlotStore(db, auth).Complete(inFlight, (req, _) =>
+            {
+                applied = true;
+                req.State = "cancelled";
+                return Task.CompletedTask;
+            }));
+        }
+        Assert.False(applied);
+        Assert.Equal("ready", observer.Set<PrescriptionRequest>().AsNoTracking().Single(x => x.RequestId == "slot65").State);
+
+        // 5. FOR UPDATE NOWAIT returns Pending immediately while another writer holds the row lock.
+        using (var holder = Open("r"))
+        using (var tx = holder.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            await holder.LockRequestForUpdate("slot65", default);
+            using var contender = Open("r");
+            Assert.Equal(OperationResult.Pending, await SlotStore(contender, auth).Inspect(new("slot65", Guid.NewGuid(), 6, 2, "ready", "A1")));
+            tx.Rollback();
+        }
+
+        // 6. Terminal state cannot be reserved.
+        setup.Add(Request("slot65term", "refused", 2));
+        setup.SaveChanges();
+        using (var db = Open("r"))
+            Assert.Equal(OperationResult.Stale, await SlotStore(db, auth).Reserve(new("slot65term", Guid.NewGuid(), 0, 2, "refused", "A1")));
+
+        // 7. DB check constraint rejects invalid generation/status parity, and Down() refuses to drop a used fence.
+        Assert.Equal(3819, Assert.Throws<MySqlException>(() => observer.Database.ExecuteSqlRaw("""
+            UPDATE prescription_requests SET operation_generation=8, operation_status='pending'
+            WHERE request_id='slot65'
+            """)).Number);
+        Assert.Equal(3819, Assert.Throws<MySqlException>(() =>
+            observer.GetService<IMigrator>().Migrate("20261229220740_OneLinePerRequest")).Number);
+
+        // 8. Verify audit events recorded for each slot transition and no stock/completion side effects.
+        var audits = observer.Set<AuditEvent>().AsNoTracking()
+            .Where(x => x.Action == "requestOperation" && x.TargetRef == "slot65")
+            .Select(x => x.Reason).ToArray();
+        Assert.Equal(5, audits.Length);
+        Assert.Equal(2, audits.Count(x => x == "pending"));
+        Assert.Equal(1, audits.Count(x => x == "committed"));
+        Assert.Equal(2, audits.Count(x => x == "aborted"));
+        Assert.Equal(stock, Stock(observer));
+        Assert.Equal(completed, observer.Set<Completion>().Count());
     }
 }

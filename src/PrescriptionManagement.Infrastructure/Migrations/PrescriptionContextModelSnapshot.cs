@@ -361,6 +361,28 @@ namespace PrescriptionManagement.Infrastructure.Migrations
                         .HasColumnName("opened_by")
                         .UseCollation("utf8mb4_0900_bin");
 
+                    b.Property<long>("OperationGeneration")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("operation_generation");
+
+                    b.Property<string>("OperationId")
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)")
+                        .HasColumnName("operation_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("OperationStatus")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(9)
+                        .HasColumnType("varchar(9)")
+                        .HasColumnName("operation_status")
+                        .UseCollation("utf8mb4_0900_bin");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("int")
@@ -380,6 +402,10 @@ namespace PrescriptionManagement.Infrastructure.Migrations
                     b.HasKey("RequestId")
                         .HasName("pk_prescription_requests");
 
+                    b.HasIndex("OperationId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_prescription_requests_operation_id");
+
                     b.HasIndex("OpenedBy", "State")
                         .HasDatabaseName("ix_prescription_requests_opened_by_state");
 
@@ -389,6 +415,8 @@ namespace PrescriptionManagement.Infrastructure.Migrations
                     b.ToTable("prescription_requests", null, t =>
                         {
                             t.HasCheckConstraint("ck_request_dates", "updated_at >= opened_at");
+
+                            t.HasCheckConstraint("ck_request_operation", "(operation_generation = 0 AND operation_id IS NULL AND operation_status IS NULL) OR (operation_generation > 0 AND operation_id IS NOT NULL AND CHAR_LENGTH(operation_id) = 32 AND operation_status IS NOT NULL AND ((MOD(operation_generation,2) = 1 AND operation_status = 'pending') OR (MOD(operation_generation,2) = 0 AND operation_status IN ('committed','aborted'))))");
 
                             t.HasCheckConstraint("ck_request_revision", "revision > 0");
 

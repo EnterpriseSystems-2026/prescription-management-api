@@ -16,11 +16,16 @@ Locked restore and Release build with warnings as errors passed. EF reported no 
 | D4 · ID11–12, ID14, ID21–22 | Independent READ COMMITTED connections raced pass/pass, fail/pass, edit/edit and edit/pass. Each losing probe re-read the committed state and revision and recorded denial. A lock timeout (1205) required explicit rollback. Inverting the lock order on two synthetic requests produced a deadlock victim (1213). |
 | Access · ID15, ID18 | Runtime writes succeeded with the documented columns. Attempts to overwrite ownership, completion fields, evidence, audit, customer, medicine and stock data were denied. A malformed product outcome failed the check constraint separately. |
 
-## Recovery blocker
+## Durable operation slot (`RequestOperationSlot`)
 
-A normal read returned pending while a decision was uncommitted. An exclusive read blocked until the writer released the request. A separate delayed-writer probe started a transaction before the status check but reached the request lock afterwards. The status check saw an unchanged draft and released the lock. The delayed writer could then update that draft. The probe rolled the update back.
+Migration #7 (`20261229222223_RequestOperationSlot`) adds `operation_generation`, `operation_id` and `operation_status` to `prescription_requests` with `uq_prescription_requests_operation_id`, `ck_request_operation` (parity enforcement between odd `pending` and even `committed`/`aborted`), and a `Down()` guard (`ck_unused_operation`) that refuses to drop a used fence. `RequestOperationStore` provides `Reserve`, `Inspect`, `Complete` and `Fence` under `READ COMMITTED` with `FOR UPDATE NOWAIT`.
 
-**An unchanged row cannot prove rollback.** Keep the outcome unresolved until there is positive evidence of failure and no outstanding writer. Do not automatically retry, cancel, replace or hand over. Review durable operation tracking or a protocol that fences delayed writes before relying on status for recovery. No operation table was introduced.
+- **Re-verification on 29 December 2026:** Locked Release build (`-warnaserror`) passed with 0 warnings/errors and no EF model drift. All **43 distinct cases** passed: **28** fast unit/in-memory tests (including `RequestOperationSlotValidatesInputBeforeDatabaseAccess`) and **15** ordered integration tests on each of two disposable MySQL 8.4 schemas (`pmsitddaa42b8cb0623e9a` and `pmsitddaa42b8cb0623e9b`, port 34568, TLS `VerifyCA`, 30/30 executions). Disposable MySQL and temp directories were removed.
+- **`RequestOperationSlotRoundTrip` proved:** authority denial leaves the slot untouched; normal `Reserve -> Complete` advances generation 0 → 1 → 2 and `Inspect` still returns `Committed` after state changes; `Fence` advances generation 2 → 4 before reservation and blocks a delayed writer (`Aborted`/`Stale`); `Fence` on an in-flight reserved attempt (4 → 5 → 6) prevents a delayed `Complete` from running its callback; `FOR UPDATE NOWAIT` returns `Pending` immediately under lock contention; terminal states reject reservation; `ck_request_operation` and `Down()` (`ck_unused_operation`) reject invalid parity and rollback of used fences with MySQL 3819; 5 `requestOperation` audit events were persisted with no stock or completion changes.
+
+## Recovery boundary
+
+A raw status read alone still cannot prove rollback. Recovery now relies on `RequestOperationStore.Inspect` and explicit `Fence` so a delayed writer cannot cross the recovery boundary even if it had not yet reserved the slot. Do not invoke `Fence` automatically from a timeout or status read; require explicit reconciliation.
 
 ## Handoff limits
 
