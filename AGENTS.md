@@ -1,6 +1,13 @@
 # Working on the COMP70047 prescription API
 
-Read the relevant requirement in [the guide](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/01-project-management/COMP70047-Assignment-Guide.md) and the matching story in [the sprint plan](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/02-system-analysis/System-Analysis-and-Sprint-Plan.md). The assignment guide records the backend decision. The frontend is still open.
+For a fresh session, read the local `../PROJECT-CONTEXT.md` once if present. Keep it outside Git. Verify the intended checkout before making changes. This repository is the original API.
+
+## Focused workflow
+
+- For story work, read the relevant requirement in [the guide](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/01-project-management/COMP70047-Assignment-Guide.md) and the matching section of [the sprint plan](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/02-system-analysis/System-Analysis-and-Sprint-Plan.md). Fetch only the Jira fields and linked material needed for the task.
+- Prefer focused searches, diff summaries and concise test results. Expand failures as needed. Keep required checks intact.
+- Keep technical detail in GitHub docs. When Jira or wiki updates are requested, preserve existing criteria and add a short outcome, GitHub evidence link and any blocker. Avoid repeating the full design or test log.
+- Use `feature/KAN-<number>-<short-description>` from dev, then PRs to dev and from dev to main as authorised. Report the result, evidence and outstanding issues briefly.
 
 ## Scope and evidence
 
