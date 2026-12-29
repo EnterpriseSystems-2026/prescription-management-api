@@ -1,7 +1,7 @@
 # prescription-management-api
 COMP70047 Enterprise Systems | Prescription Management System prototype | ASP.NET Core Web API
 
-**KAN-47 · Staff workspace authorisation** — .NET 10 readiness, sign-in, session management and workspace selection. No frontend or business handlers.
+The .NET 10 backend supports staff sessions, workspace selection, customer verification, medication history and read-only stock lookups. See [KAN-55](#kan-55--store-stock-reads) for the stock routes and role boundaries.
 
 ## Run locally
 
@@ -65,7 +65,7 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Api --
 dotnet test --no-build
 ```
 
-Ten integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Eleven integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
 1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX and REFERENCES on that schema. Only a needs temporary DROP for the empty rollback test. Run `dotnet test --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
@@ -78,7 +78,8 @@ Ten integration tests skip without a disposable target. Run each filter separate
 9. Grant r SELECT only on prior_medications, medicines, request_items and completions. Check that INSERT, UPDATE and DELETE fail on each table. Run `dotnet test --no-build --filter FullyQualifiedName~MedicationPersistenceRoundTrip` once. It requires the KAN-51 Counter assignments at A and B. Expect two prior records, two medicines, six lines and three synthetic completions. Only two completed lines belong to C001.
 10. Run `dotnet test --no-build --filter FullyQualifiedName~HistoryHttpRoundTrip --logger "console;verbosity=detailed"`. The test resets four disposable passwords, changes B to America/New_York, exercises both stores and seeds up to 1,000 prior records for C004. Check PT59 output. Verify zero live sessions and zero bound encounters.
 11. Grant r SELECT only on stock_batches. Verify INSERT, UPDATE and DELETE are denied. Run `dotnet test --no-build --filter FullyQualifiedName~StockBatchRoundTrip` once. Expect eight stock rows and five medicines. Reconcile A/M101 at 15 physical and 10 eligible, B/M101 at 24 and 24 on 15 January 2027. Check that m cannot delete referenced M104.
-12. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
+12. With the same grants run `dotnet test --no-build --filter FullyQualifiedName~StockHttpRoundTrip --logger "console;verbosity=detailed"`. It resets the disposable passwords, grants and revokes a second store for Inventory, and exercises both GET routes with the runtime login. Only the fixture writer adds and removes the 1,000 temporary M103 batches. Check PT55 measurements, eight original batches, no active sessions and no bound encounters.
+13. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
 
@@ -113,7 +114,7 @@ Use tracked EF updates for identity edits, loading the customer first and saving
 
 ## KAN-57 · Stock batch persistence
 
-Review the fifth migration with `dotnet tool run dotnet-ef migrations script MedicationHistory StockBatches -p src/PrescriptionManagement.Api --no-build`. It adds one table (20 including migration history). Store only the batch balance and expiry date. The unique lot key is scoped to store and medicine. The lookup index ends with expiry and batch ID. Keep the explicit MySQL binary collation on all four text columns. No stock routes, automatic seeding or stock movements are included.
+Review the fifth migration with `dotnet tool run dotnet-ef migrations script MedicationHistory StockBatches -p src/PrescriptionManagement.Api --no-build`. It adds one table (20 including migration history). Store only the batch balance and expiry date. The unique lot key is scoped to store and medicine. The lookup index ends with expiry and batch ID. Keep the explicit MySQL binary collation on all four text columns. This migration includes no automatic seeding or stock movements.
 
 ## KAN-61 · Medication history persistence
 
@@ -138,3 +139,12 @@ Keep request bodies and identity answers out of logs. If audit persistence fails
 After a Counter match, call `GET /api/v1/customers/{customerId}/medication-history` over HTTPS with the protected cookie, `X-Context-Version` and the current `X-Request-Id`. The profile route still supplies age. A store switch requires another match. A successful history read requires a committed audit event.
 
 The response contains reviewedAt (UTC or null), status and entries. Rows mean recorded, an empty reviewed set means reviewedEmpty and an empty unreviewed set means unknown. All entries for this customer are returned across stores. A prior reference is a prior ID. A completed reference is an item ID with the captured medicine name and the supply date in the original store. Sort by date descending, null last, then source and reference in ordinal order. No paging or additional grants are required.
+
+## KAN-55 · Store stock reads
+
+Send the staff session cookie and current `X-Context-Version` with either GET. Supply exactly one medicine ID. No customer encounter is required.
+
+- `/api/v1/stores/A/availability?medicineId=M101` returns the catalogue flag, store date, usable units, availability and warning for any role authorised at A.
+- `/api/v1/stores/A/inventory?medicineId=M101` adds physical units and lots ordered by expiry then batch ID. Inventory and Manager require store scope. Administrator may request one existing store at a time. Counter receives 403.
+
+Expiry day counts in the store time zone. Fewer than ten usable units triggers a warning. A known product with no local batches returns outOfStock. Positive physical stock with no usable units returns expiredOnly. Unknown medicines return 404 after scope checks. These reads never reserve or deduct stock.
