@@ -15,7 +15,7 @@ The .NET 10 backend supports staff sessions, workspace selection, customer verif
 | Api | Application, Infrastructure | HTTP endpoints, middleware and dependency registration |
 | Api.Tests | Api | Regression tests for the host and existing behaviour |
 
-The three class libraries start empty. Api still contains all feature code, EF Core mappings, migrations and MySQL dependencies. Keep Domain and Application free of ASP.NET Core and database dependencies as features move. Api remains the startup project and the target for EF commands.
+Stock calculations now live in Domain and the stock use case lives in Application. Api remains the startup project and the target for EF commands. It still owns the other features, EF Core mappings, migrations and MySQL dependencies. Infrastructure is reserved for persistence once the context moves.
 
 Use `dotnet sln list` to check membership and `dotnet reference list --project src/PrescriptionManagement.Api` to inspect direct references. Substitute another project directory to check each row. Compare behaviour with the [KAN-97 baseline](docs/testing/KAN-97-regression-baseline.md) and [OpenAPI snapshot](docs/testing/KAN-97-openapi.json).
 
@@ -157,6 +157,12 @@ After a Counter match, call `GET /api/v1/customers/{customerId}/medication-histo
 The response contains reviewedAt (UTC or null), status and entries. Rows mean recorded, an empty reviewed set means reviewedEmpty and an empty unreviewed set means unknown. All entries for this customer are returned across stores. A prior reference is a prior ID. A completed reference is an item ID with the captured medicine name and the supply date in the original store. Sort by date descending, null last, then source and reference in ordinal order. No paging or additional grants are required.
 
 ## KAN-55 · Store stock reads
+
+[KAN-99](https://enterprisesystems-2026.atlassian.net/browse/KAN-99) separates the stock read path across three projects.
+
+- [Domain](src/PrescriptionManagement.Domain/Stock/StockPolicy.cs) calculates the store business date, batch eligibility, balances, availability and low-stock flag.
+- [Application](src/PrescriptionManagement.Application/Stock/GetStockAvailability.cs) reads one authorised store and medicine through `IStockReader` and builds the summary and ordered batch views.
+- [Api](src/PrescriptionManagement.Api/Stock) maps HTTP routes and failures. The scoped `EfStockReader` stays beside `PrescriptionContext` until KAN-102 so Infrastructure has no dependency on Api. The reader uses the same context as `GrantSelectionStore`, which holds the session and grant locks through the query and audit. The response is released only after commit.
 
 Send the staff session cookie and current `X-Context-Version` with either GET. Supply exactly one medicine ID. No customer encounter is required.
 

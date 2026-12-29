@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PrescriptionManagement.Api.Authentication;
+using PrescriptionManagement.Api.Stock;
+using PrescriptionManagement.Application.Stock;
 
 namespace PrescriptionManagement.Api.Persistence;
 
@@ -27,7 +29,8 @@ internal sealed class SessionAccess(string stamp, int idleMinutes, Operation? op
 
 // Database boundary only. Callers supply the authenticated session key and a fresh replacement digest.
 // An isolated context prevents unrelated tracked changes being committed with a scope event.
-public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clock, ILogger<AuditWriter> log)
+public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clock, ILogger<AuditWriter> log,
+    GetStockAvailability stock)
 {
     private readonly AuditWriter audit = new(db, clock, log);
     private sealed record Grant(string Id, string Role, string? StoreId);
@@ -193,7 +196,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                     if (access.MedicineId is { } medicineId)
                     {
                         // Keep the session and grant locks until the result has been audited.
-                        access.Stock = await StockRead.Load(db, scope.Single(), medicineId, now);
+                        access.Stock = StockRead.From(await stock.ExecuteAsync(scope.Single(), medicineId, now));
                         var error = access.Stock.Error;
                         if (!await audit.Write(reference, action, error == null ? "success" : "denied",
                             error ?? "stockRead", row.StaffId, row.SelectedRole, JsonSerializer.Serialize(scope)))

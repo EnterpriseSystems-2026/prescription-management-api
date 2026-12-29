@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
 using MySql.Data.MySqlClient;
 using PrescriptionManagement.Api.Persistence;
+using PrescriptionManagement.Api.Stock;
+using PrescriptionManagement.Application.Stock;
 
 namespace PrescriptionManagement.Api.Authentication;
 
@@ -42,6 +44,8 @@ internal static partial class SessionEndpoints
         services.AddSingleton<CredentialVerifier>();
         services.AddScoped<SessionService>();
         services.AddScoped<GrantSelectionStore>();
+        services.AddScoped<IStockReader, EfStockReader>();
+        services.AddScoped<GetStockAvailability>();
         services.AddScoped<AuditWriter>();
         services.AddSingleton<IAntiforgeryAdditionalDataProvider, BrowserBinding>();
         services.AddAntiforgery(o =>
@@ -69,7 +73,7 @@ internal static partial class SessionEndpoints
     public static void MapStaffSessions(this WebApplication app)
     {
         MapCustomerRoutes(app);
-        MapStockRoutes(app);
+        app.MapStockRoutes();
         var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
