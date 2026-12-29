@@ -36,7 +36,7 @@ public sealed class SessionPersistenceTests
         var connection = new MySqlConnectionStringBuilder
         {
             Server = "127.0.0.1",
-            Port = 3306,
+            Port = uint.Parse(Environment.GetEnvironmentVariable("PMS_TEST_PORT") ?? "3306"),
             Database = name,
             UserID = name + suffix,
             Password = Required(suffix == "m" ? "MIGRATOR" : "RUNTIME"),
@@ -73,7 +73,7 @@ public sealed class SessionPersistenceTests
         Assert.Equal(19L, Convert.ToInt64(check.ExecuteScalar()));
         db.Database.Migrate();
         db.Database.Migrate();
-        Assert.Equal(5, db.Database.GetAppliedMigrations().Count());
+        Assert.Equal(6, db.Database.GetAppliedMigrations().Count());
         Assert.Empty(db.Database.GetPendingMigrations());
         Assert.Equal(20L, Convert.ToInt64(check.ExecuteScalar()));
         if (Required("DB").EndsWith('a'))
@@ -89,7 +89,7 @@ public sealed class SessionPersistenceTests
             Assert.Empty(db.Database.GetAppliedMigrations());
             Assert.Equal(1L, Convert.ToInt64(check.ExecuteScalar()));
             db.Database.Migrate();
-            Assert.Equal(5, db.Database.GetAppliedMigrations().Count());
+            Assert.Equal(6, db.Database.GetAppliedMigrations().Count());
             Assert.Equal(20L, Convert.ToInt64(check.ExecuteScalar()));
         }
     }

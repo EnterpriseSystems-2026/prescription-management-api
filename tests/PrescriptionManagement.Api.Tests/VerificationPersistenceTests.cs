@@ -1,0 +1,413 @@
+using System.Data;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Logging.Abstractions;
+using MySql.Data.MySqlClient;
+using static PrescriptionManagement.Api.Tests.SessionPersistenceTests;
+
+namespace PrescriptionManagement.Api.Tests;
+
+public sealed class VerificationPersistenceTests
+{
+    private const string Previous = "20261229093848_StockBatches";
+    private const string Conflicts = """
+        SELECT COUNT(*) FROM (
+            SELECT request_id FROM request_items GROUP BY request_id HAVING COUNT(*) > 1
+        ) AS conflicts
+        """;
+
+    [DisposableMySqlFact]
+    public void OneLineUpgrade()
+    {
+        using var db = Open("m");
+        var migrator = db.GetService<IMigrator>();
+        using var check = db.Database.GetDbConnection().CreateCommand();
+        check.CommandText = Conflicts;
+        long Count() => Convert.ToInt64(check.ExecuteScalar());
+        string Lines() => JsonSerializer.Serialize(db.Set<RequestItem>().AsNoTracking().OrderBy(x => x.ItemId).ToArray());
+        var before = Lines();
+        var history = db.Database.GetAppliedMigrations().ToArray();
+        migrator.Migrate(Previous);
+        Assert.Equal(history[..^1], db.Database.GetAppliedMigrations());
+        Assert.Equal(before, Lines());
+
+        // Rehearse the legacy conflict, then deliberately bypass the operator
+        // check to prove that a concurrent duplicate cannot cause a partial swap.
+        db.Database.ExecuteSqlRaw("""
+            INSERT INTO request_items(item_id, request_id, medicine_id, units)
+            VALUES ('legacy65','R61D','M102',1)
+            """);
+        Assert.Equal(1, Count());
+        var conflicting = Lines();
+        Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.Migrate()).Number);
+        Assert.Equal(conflicting, Lines());
+        Assert.Equal(history[..^1], db.Database.GetAppliedMigrations());
+        // Remove only the synthetic row introduced by this test.
+        Assert.Equal(1, db.Database.ExecuteSqlRaw("DELETE FROM request_items WHERE item_id='legacy65'"));
+        Assert.Equal(0, Count());
+        db.Database.Migrate();
+        db.Database.Migrate();
+        Assert.Equal(before, Lines());
+        Assert.Equal(history, db.Database.GetAppliedMigrations());
+        Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.ExecuteSqlRaw("""
+            INSERT INTO request_items(item_id, request_id, medicine_id, units)
+            VALUES ('second65','R61D','M102',1)
+            """)).Number);
+    }
+
+    private static readonly DateTime At = new(2027, 1, 15, 9, 12, 43, DateTimeKind.Utc);
+
+    private static PrescriptionRequest Request(string id, string state = "pendingId", int revision = 2) => new()
+    {
+        RequestId = id, OpenedBy = "A1", CustomerId = "C001",
+        State = state, Revision = revision, OpenedAt = At, UpdatedAt = At
+    };
+
+    private static Verification Evidence(string id, string request, string outcome,
+        string type = "productDob", int revision = 2) => new()
+    {
+        EventId = id, RequestId = request, Revision = revision, CheckedBy = "A1",
+        CheckedAt = At, CheckType = type, Outcome = outcome
+    };
+
+    private static void CheckGrants(PrescriptionContext db)
+    {
+        using var command = db.Database.GetDbConnection().CreateCommand();
+        foreach (var sql in new[]
+        {
+            "UPDATE prescription_requests SET opened_by='A2' WHERE FALSE",
+            "UPDATE prescription_requests SET customer_id='C002' WHERE FALSE",
+            "DELETE FROM prescription_requests WHERE FALSE",
+            "UPDATE request_items SET request_id='R101' WHERE FALSE",
+            "UPDATE request_items SET item_id='new' WHERE FALSE",
+            "UPDATE request_items SET medicine_name_snapshot='copy', usable_after=1 WHERE FALSE",
+            "INSERT INTO request_items(item_id,request_id,medicine_id,units,usable_after,medicine_name_snapshot) VALUES ('x','R101','M101',1,0,'copy')",
+            "DELETE FROM request_items WHERE FALSE",
+            "UPDATE verifications SET outcome='pass' WHERE FALSE",
+            "DELETE FROM verifications WHERE FALSE",
+            "SELECT * FROM audit_events LIMIT 0",
+            "UPDATE audit_events SET reason='changed' WHERE FALSE",
+            "DELETE FROM audit_events WHERE FALSE",
+            "DELETE FROM session_encounters WHERE FALSE",
+            "UPDATE customers SET registration='inactive' WHERE FALSE",
+            "UPDATE medicines SET dob_check=0 WHERE FALSE",
+            "UPDATE stock_batches SET on_hand=1 WHERE FALSE",
+            "DELETE FROM stock_batches WHERE FALSE",
+            "INSERT INTO stock_batches(batch_id) VALUES ('illegal')",
+            "INSERT INTO completions(request_id) VALUES ('illegal')"
+        })
+        {
+            command.CommandText = sql;
+            Assert.Contains(Assert.Throws<MySqlException>(() => command.ExecuteNonQuery()).Number, new[] { 1142, 1143 });
+        }
+    }
+
+    private static string Stock(PrescriptionContext db) =>
+        JsonSerializer.Serialize(db.Set<StockBatch>().AsNoTracking().OrderBy(x => x.BatchId).ToArray());
+
+    private static AuditWriter Audit(PrescriptionContext db) =>
+        new(db, TimeProvider.System, NullLogger<AuditWriter>.Instance);
+
+    [DisposableMySqlFact]
+    public async Task VerificationIntegrity()
+    {
+        using var db = Open("r");
+        using var inspect = Open("m");
+        CheckGrants(db);
+        var stock = Stock(db);
+        var completed = db.Set<Completion>().Count();
+        db.AddRange(Request("R65", "draft", 1), Evidence("manual65", "R65", "pass", "customerMatch", 1),
+            new StaffSession
+            {
+                SessionId = "session65", StaffId = "S001", SelectedRole = "counter", ContextVersion = 2,
+                LastSeen = At, ExpiresAt = At.AddHours(1), TicketDigest = Enumerable.Repeat((byte)65, 32).ToArray()
+            },
+            new SessionAssignment { SessionId = "session65", AssignmentId = "A1", StaffId = "S001", Role = "counter" });
+        db.SaveChanges();
+        var slot = new SessionEncounter
+        {
+            SessionId = "session65", ContextVersion = 2, AssignmentId = "A1", RequestId = "R65",
+            RequestRevision = 1, IdentityVersion = db.Set<Customer>().Single(x => x.CustomerId == "C001").IdentityVersion, VerificationId = "manual65"
+        };
+        db.Add(slot);
+        db.SaveChanges();
+
+        // Exercise the storage boundary only. No Counter operation or HTTP handler.
+        using (var tx = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            db.Database.ExecuteSqlRaw("SELECT staff_id FROM staff WHERE staff_id='S001' FOR SHARE");
+            db.Database.ExecuteSqlRaw("SELECT session_id FROM staff_sessions WHERE session_id='session65' FOR UPDATE");
+            var request = await db.LockRequestForUpdate("R65", default);
+            Assert.Equal((1, "draft", "A1"), (request!.Revision, request.State, request.OpenedBy));
+            Assert.True(db.Set<Verification>().Any(x => x.EventId == slot.VerificationId && x.RequestId == "R65" &&
+                x.Revision == 1 && x.CheckedBy == slot.AssignmentId && x.CheckType == "customerMatch" && x.Outcome == "pass"));
+            var customer = db.Set<Customer>().FromSqlRaw("SELECT * FROM customers WHERE customer_id='C001' FOR SHARE")
+                .AsNoTracking().ToList().Single();
+            Assert.Equal((request.CustomerId, slot.IdentityVersion, "active"),
+                (customer.CustomerId, (long?)customer.IdentityVersion, customer.Registration));
+            Assert.True(db.Set<Medicine>().FromSqlRaw("SELECT * FROM medicines WHERE medicine_id='M101' FOR SHARE")
+                .AsNoTracking().ToList().Single().DobCheck);
+            // EF's full insert includes the protected snapshot columns.
+            db.Database.ExecuteSqlRaw("INSERT INTO request_items(item_id,request_id,medicine_id,units) VALUES ('I65','R65','M101',1)");
+            Assert.Equal(1, db.Database.ExecuteSqlRaw("""
+                UPDATE prescription_requests SET revision=2,state='pendingId',updated_at='2027-01-15 09:12:44'
+                WHERE request_id='R65' AND revision=1 AND state='draft'
+                """));
+            db.Add(Evidence("derived65", "R65", "pass", "customerMatch"));
+            slot.RequestRevision = 2;
+            slot.VerificationId = "derived65";
+            Assert.True(await Audit(db).Write("derived65", "customerMatch", "success", "serverRevalidation",
+                "S001", "counter", JsonSerializer.Serialize(new { sourceEventId = "manual65" })));
+            tx.Commit();
+        }
+        var trace = inspect.Set<AuditEvent>().Single(x => x.CorrelationId == "derived65");
+        Assert.Equal("serverRevalidation", trace.Reason);
+        Assert.Equal("manual65", JsonSerializer.Deserialize<Dictionary<string, string>>(trace.ScopeSnapshot!)!["sourceEventId"]);
+        Assert.False(db.Set<Verification>().Any(x => x.RequestId == "R65" && x.CheckType == "productDob"));
+        Assert.Equal(3819, Assert.Throws<MySqlException>(() => db.Database.ExecuteSqlRaw("""
+            INSERT INTO verifications(event_id,request_id,revision,checked_by,checked_at,check_type,outcome)
+            VALUES ('bad65','R65',2,'A1',UTC_TIMESTAMP(6),'productDob','override')
+            """)).Number);
+
+        // A failed audit must roll back a flushed binding change, line and event.
+        using (var tx = db.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            slot.Clear();
+            db.Add(Evidence("lost65", "R65", "pass"));
+            db.Database.ExecuteSqlRaw("UPDATE request_items SET units=2 WHERE request_id='R65'");
+            db.SaveChanges();
+            Assert.False(await Audit(db).Write("lost65", "productDob", "success", "pass", "missingStaff"));
+            tx.Rollback();
+        }
+        db.ChangeTracker.Clear();
+        Assert.False(inspect.Set<Verification>().Any(x => x.EventId == "lost65"));
+        Assert.Equal(1, db.Set<RequestItem>().Single(x => x.RequestId == "R65").Units);
+        slot = db.Set<SessionEncounter>().Single(x => x.SessionId == "session65");
+        Assert.Equal("derived65", slot.VerificationId);
+        // Compare the live catalogue flag with the same item in another transaction.
+        using (var change = inspect.Database.BeginTransaction())
+        {
+            inspect.Database.ExecuteSqlRaw("UPDATE medicines SET dob_check=0 WHERE medicine_id='M101'");
+            Assert.False(inspect.Set<Medicine>().AsNoTracking().Single(x => x.MedicineId == "M101").DobCheck);
+            change.Rollback();
+        }
+        Assert.True(db.Set<Medicine>().AsNoTracking().Single(x => x.MedicineId == "M101").DobCheck);
+        foreach (var outcome in new[] { "fail", "unavailable" })
+        {
+            var id = outcome == "fail" ? "R65" : "R65U";
+            using var tx = db.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+            if (id == "R65U")
+            {
+                db.Add(Request(id));
+                db.SaveChanges();
+                db.Database.ExecuteSqlRaw("INSERT INTO request_items(item_id,request_id,medicine_id,units) VALUES ('I65U','R65U','M101',1)");
+            }
+            Assert.Equal("pendingId", (await db.LockRequestForUpdate(id, default))!.State);
+            Assert.Equal(1, db.Database.ExecuteSqlInterpolated($"""
+                UPDATE prescription_requests SET state='refused' WHERE request_id={id} AND state='pendingId' AND revision=2
+                """));
+            db.Add(Evidence(id + "event", id, outcome));
+            slot.Clear();
+            Assert.True(await Audit(db).Write(id + "event", "productDob", "denied", outcome, "S001", "counter"));
+            tx.Commit();
+            var refused = inspect.Set<Verification>().Single(x => x.EventId == id + "event");
+            Assert.Equal((id, 2, "A1", At, outcome), (refused.RequestId, refused.Revision, refused.CheckedBy,
+                refused.CheckedAt, refused.Outcome));
+            Assert.Equal("refused", inspect.Set<PrescriptionRequest>().Single(x => x.RequestId == id).State);
+            Assert.True(inspect.Set<AuditEvent>().Any(x => x.CorrelationId == refused.EventId && x.Reason == outcome));
+            Assert.Null(inspect.Set<SessionEncounter>().AsNoTracking().Single(x => x.SessionId == "session65").RequestId);
+        }
+        db.ChangeTracker.Clear();
+        db.Remove(db.Set<StaffSession>().Single(x => x.SessionId == "session65"));
+        db.SaveChanges();
+        Assert.Equal(stock, Stock(db));
+        Assert.Equal(completed, db.Set<Completion>().Count());
+    }
+
+    // Storage probes use independent runtime connections, with the first
+    // transaction holding the lock before a contender attempts the same row.
+    private static async Task<bool> Change(PrescriptionContext db, string id, string action, string eventId)
+    {
+        var row = await db.LockRequestForUpdate(id, default);
+        if (row!.Revision != 2 || row.State != "pendingId")
+        {
+            Assert.True(await Audit(db).Write(eventId, "verificationProbe", "denied", "stale", "S001"));
+            return false;
+        }
+        if (action == "edit")
+        {
+            Assert.Equal(1, db.Database.ExecuteSqlInterpolated($"""
+                UPDATE request_items SET units=2 WHERE request_id={id}
+                """));
+            Assert.Equal(1, db.Database.ExecuteSqlInterpolated($"""
+                UPDATE prescription_requests SET state='draft',revision=revision+1
+                WHERE request_id={id} AND revision=2 AND state='pendingId'
+                """));
+        }
+        else
+        {
+            string state = action == "pass" ? "ready" : "refused";
+            Assert.Equal(1, db.Database.ExecuteSqlInterpolated($"""
+                UPDATE prescription_requests SET state={state}
+                WHERE request_id={id} AND revision=2 AND state='pendingId'
+                """));
+            db.Add(Evidence(eventId, id, action));
+        }
+        Assert.True(await Audit(db).Write(eventId, "verificationProbe", "success", action, "S001"));
+        return true;
+    }
+
+    [DisposableMySqlFact]
+    public async Task VerificationConcurrency()
+    {
+        using var first = Open("r");
+        using var other = Open("r");
+        using var observer = Open("m");
+        var stock = Stock(first);
+        var completed = first.Set<Completion>().Count();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => first.LockRequestForUpdate("R65", default));
+        first.Database.ExecuteSqlRaw("SET SESSION innodb_lock_wait_timeout=5");
+        other.Database.ExecuteSqlRaw("SET SESSION innodb_lock_wait_timeout=5");
+        await CompetingLines(first, other);
+        foreach (var (id, winner, loser) in new[]
+        {
+            ("race1", "pass", "pass"), ("race2", "fail", "pass"),
+            ("race3", "edit", "edit"), ("race4", "edit", "pass")
+        })
+        {
+            first.Add(Request(id));
+            first.SaveChanges();
+            first.Database.ExecuteSqlInterpolated($"""
+                INSERT INTO request_items(item_id,request_id,medicine_id,units) VALUES ({id},{id},'M101',1)
+                """);
+            using var a = first.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+            using var b = other.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+            Assert.True(await Change(first, id, winner, id + "A"));
+            // An ordinary status read still sees pending while the writer is unresolved.
+            Assert.Equal("pendingId", other.Set<PrescriptionRequest>().Single(x => x.RequestId == id).State);
+            var waiting = Change(other, id, loser, id + "B");
+            Assert.False(waiting.IsCompleted);
+            a.Commit();
+            Assert.False(await waiting);
+            b.Commit();
+            Assert.True(observer.Set<AuditEvent>().Any(x => x.CorrelationId == id + "B" && x.Outcome == "denied"));
+            var events = observer.Set<Verification>().Where(x => x.RequestId == id).ToArray();
+            var result = observer.Set<PrescriptionRequest>().AsNoTracking().Single(x => x.RequestId == id);
+            if (winner == "edit")
+            {
+                Assert.Empty(events);
+                Assert.Equal((3, "draft"), (result.Revision, result.State));
+            }
+            else
+            {
+                Assert.Equal(winner, Assert.Single(events).Outcome);
+                Assert.Equal((2, winner == "pass" ? "ready" : "refused"), (result.Revision, result.State));
+            }
+        }
+
+        // After pass, exercise both quantity and medicine changes. The same
+        // item survives and no old pass qualifies for the current revision.
+        using (var edit = first.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            var row = await first.LockRequestForUpdate("race1", default);
+            Assert.Equal("ready", row!.State);
+            Assert.Equal(1, first.Database.ExecuteSqlRaw("UPDATE request_items SET units=2,medicine_id='M102' WHERE request_id='race1'"));
+            Assert.Equal(1, first.Database.ExecuteSqlRaw("""
+                UPDATE prescription_requests SET revision=3,state='draft'
+                WHERE request_id='race1' AND revision=2 AND state='ready'
+                """));
+            edit.Commit();
+        }
+        var item = observer.Set<RequestItem>().Single(x => x.RequestId == "race1");
+        Assert.Equal(("race1", 2, "M102"), (item.ItemId, item.Units, item.MedicineId));
+        Assert.Null(item.UsableAfter);
+        Assert.Null(item.MedicineNameSnapshot);
+        Assert.False(observer.Set<Medicine>().Single(x => x.MedicineId == item.MedicineId).DobCheck);
+        Assert.Equal(2, observer.Set<Verification>().Single(x => x.RequestId == "race1").Revision);
+        Assert.False((from v in observer.Set<Verification>()
+                      join r in observer.Set<PrescriptionRequest>() on v.RequestId equals r.RequestId
+                      where r.RequestId == "race1" && r.Revision == v.Revision && v.Outcome == "pass"
+                      select v).Any());
+
+        // A timeout proves uncertainty, never rollback. Explicitly roll back
+        // the contender, then verify the original writer's actual rollback.
+        other.Database.ExecuteSqlRaw("SET SESSION innodb_lock_wait_timeout=1");
+        using (var writer = first.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            await first.LockRequestForUpdate("race3", default);
+            first.Database.ExecuteSqlRaw("UPDATE prescription_requests SET state='cancelled' WHERE request_id='race3'");
+            using var contender = other.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+            other.Database.ExecuteSqlRaw("UPDATE request_items SET units=4 WHERE request_id='race4'");
+            var error = await Assert.ThrowsAsync<MySqlException>(() => other.LockRequestForUpdate("race3", default));
+            Assert.Equal(1205, error.Number);
+            contender.Rollback();
+            writer.Rollback();
+        }
+        Assert.Equal(2, observer.Set<RequestItem>().Single(x => x.RequestId == "race4").Units);
+        using (var resolved = other.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            Assert.Equal("draft", (await other.LockRequestForUpdate("race3", default))!.State);
+            resolved.Commit();
+        }
+        other.Database.ExecuteSqlRaw("SET SESSION innodb_lock_wait_timeout=5");
+        await DelayedWriter(first, other);
+        await Deadlock(first, other);
+        Assert.Equal(2, observer.Set<PrescriptionRequest>().Count(x =>
+            (x.RequestId == "race3" || x.RequestId == "race4") && x.State == "draft"));
+        Assert.Equal(stock, Stock(observer));
+        Assert.Equal(completed, observer.Set<Completion>().Count());
+    }
+
+    private static async Task CompetingLines(PrescriptionContext first, PrescriptionContext other)
+    {
+        first.Add(Request("key65", "draft", 1));
+        first.SaveChanges();
+        using var a = first.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+        using var b = other.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+        first.Database.ExecuteSqlRaw("""
+            INSERT INTO request_items(item_id,request_id,medicine_id,units) VALUES ('keyA','key65','M101',1)
+            """);
+        var second = other.Database.ExecuteSqlRawAsync("""
+            INSERT INTO request_items(item_id,request_id,medicine_id,units) VALUES ('keyB','key65','M102',1)
+            """);
+        Assert.False(second.IsCompleted);
+        a.Commit();
+        Assert.Equal(1062, (await Assert.ThrowsAsync<MySqlException>(() => second)).Number);
+        b.Rollback();
+        Assert.Equal("keyA", first.Set<RequestItem>().Single(x => x.RequestId == "key65").ItemId);
+    }
+
+    // A status check can win the lock before an already-started transaction.
+    // Even a locked unchanged row is not proof that a previous attempt failed.
+    private static async Task DelayedWriter(PrescriptionContext writer, PrescriptionContext reader)
+    {
+        using var delayed = writer.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+        writer.Database.ExecuteSqlRaw("SELECT staff_id FROM staff WHERE staff_id='S001' FOR SHARE");
+        using (var status = reader.Database.BeginTransaction(IsolationLevel.ReadCommitted))
+        {
+            Assert.Equal("draft", (await reader.LockRequestForUpdate("race3", default))!.State);
+            status.Commit();
+        }
+        Assert.Equal("draft", (await writer.LockRequestForUpdate("race3", default))!.State);
+        Assert.Equal(1, writer.Database.ExecuteSqlRaw("""
+            UPDATE prescription_requests SET state='cancelled'
+            WHERE request_id='race3' AND revision=3 AND state='draft'
+            """));
+        delayed.Rollback();
+    }
+
+    private static async Task Deadlock(PrescriptionContext first, PrescriptionContext other)
+    {
+        // Deliberately invert order on two synthetic requests to force a victim.
+        using var a = first.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+        using var b = other.Database.BeginTransaction(IsolationLevel.ReadCommitted);
+        first.Database.ExecuteSqlRaw("UPDATE prescription_requests SET state='cancelled' WHERE request_id='race3'");
+        other.Database.ExecuteSqlRaw("UPDATE prescription_requests SET state='cancelled' WHERE request_id='race4'");
+        var error = await Assert.ThrowsAsync<MySqlException>(() => Task.WhenAll(
+            first.LockRequestForUpdate("race4", default), other.LockRequestForUpdate("race3", default)));
+        Assert.Equal(1213, error.Number);
+        // Disposing both uncommitted transactions rolls back the survivor too.
+    }
+}

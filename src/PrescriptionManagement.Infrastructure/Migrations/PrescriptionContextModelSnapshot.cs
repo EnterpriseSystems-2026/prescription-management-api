@@ -484,12 +484,12 @@ namespace PrescriptionManagement.Infrastructure.Migrations
                     b.HasKey("ItemId")
                         .HasName("pk_request_items");
 
+                    b.HasIndex("RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_request_items_request_id");
+
                     b.HasIndex("MedicineId", "RequestId")
                         .HasDatabaseName("ix_request_items_medicine_id_request_id");
-
-                    b.HasIndex("RequestId", "MedicineId")
-                        .IsUnique()
-                        .HasDatabaseName("uq_request_items_request_id_medicine_id");
 
                     b.ToTable("request_items", null, t =>
                         {
