@@ -138,7 +138,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                             await transaction.CommitAsync();
                         }
                         if (!await audit.Write(reference, auditAction!, outcome.Success ? "success" : "denied",
-                            outcome.Reason, row.StaffId, row.SelectedRole, JsonSerializer.Serialize(previous)))
+                            outcome.Reason, row.StaffId, row.SelectedRole, outcome.AuditScope ?? JsonSerializer.Serialize(previous)))
                             return SelectionResult.AuditUnavailable;
                         if (!work.Clearance)
                         {

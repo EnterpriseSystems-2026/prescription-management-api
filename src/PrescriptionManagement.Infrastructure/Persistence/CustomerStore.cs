@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MySql.Data.MySqlClient;
 
 namespace PrescriptionManagement.Infrastructure.Persistence;
 
@@ -21,6 +22,60 @@ internal sealed class CustomerStore(PrescriptionContext db) : ICustomerStore
     public async Task<PrescriptionRequest?> RequestAtLock(string id) =>
         (await db.Set<PrescriptionRequest>().FromSql($"SELECT * FROM prescription_requests WHERE request_id = {id} FOR SHARE")
             .AsNoTracking().ToListAsync()).SingleOrDefault();
+
+    public async Task<RequestLockResult> RequestForUpdate(string id, bool noWait, CancellationToken token)
+    {
+        try
+        {
+            var query = noWait
+                ? db.Set<PrescriptionRequest>().FromSql($"SELECT * FROM prescription_requests WHERE request_id = {id} FOR UPDATE NOWAIT")
+                : db.Set<PrescriptionRequest>().FromSql($"SELECT * FROM prescription_requests WHERE request_id = {id} FOR UPDATE");
+            var request = (await query.AsNoTracking().ToListAsync(token)).SingleOrDefault();
+            if (request == null) return new(null, false, false);
+            var status = await db.Database.SqlQuery<string?>(
+                $"SELECT operation_status AS Value FROM prescription_requests WHERE request_id = {id}")
+                .SingleOrDefaultAsync(token);
+            return new(request, false, status == "pending");
+        }
+        catch (MySqlException ex) when (ex.Number is 3572 or 1205)
+        {
+            return new(null, true, false);
+        }
+    }
+
+    public Task<RequestItem?> Line(string requestId, CancellationToken token) =>
+        db.Set<RequestItem>().AsNoTracking().SingleOrDefaultAsync(x => x.RequestId == requestId, token);
+
+    public async Task<Medicine?> MedicineAtLock(string medicineId, CancellationToken token) =>
+        (await db.Set<Medicine>().FromSql($"SELECT * FROM medicines WHERE medicine_id = {medicineId} FOR SHARE")
+            .AsNoTracking().ToListAsync(token)).SingleOrDefault();
+
+    public Task<string?> ProductOutcome(string requestId, int revision, CancellationToken token) =>
+        db.Set<Verification>().AsNoTracking()
+            .Where(x => x.RequestId == requestId && x.Revision == revision && x.CheckType == "productDob")
+            .OrderByDescending(x => x.CheckedAt).ThenByDescending(x => x.EventId)
+            .Select(x => x.Outcome)
+            .FirstOrDefaultAsync(token);
+
+    public Task InsertLine(string itemId, string requestId, string medicineId, int units, CancellationToken token) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO request_items(item_id, request_id, medicine_id, units)
+            VALUES ({itemId}, {requestId}, {medicineId}, {units})
+            """, token);
+
+    public Task UpdateLine(string requestId, string medicineId, int units, CancellationToken token) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE request_items SET medicine_id = {medicineId}, units = {units}
+            WHERE request_id = {requestId}
+            """, token);
+
+    public Task<int> UpdateRequest(string requestId, int expectedRevision, int newRevision, string newState,
+        DateTime updatedAt, CancellationToken token) =>
+        db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE prescription_requests
+            SET revision = {newRevision}, state = {newState}, updated_at = {updatedAt}
+            WHERE request_id = {requestId} AND revision = {expectedRevision}
+            """, token);
 
     public Task<bool> HasMatch(string? eventId, string requestId, int revision, string assignment) =>
         db.Set<Verification>().AnyAsync(x => x.EventId == eventId &&
