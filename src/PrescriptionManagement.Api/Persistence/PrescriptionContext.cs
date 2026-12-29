@@ -94,6 +94,7 @@ public sealed partial class PrescriptionContext(DbContextOptions<PrescriptionCon
 
         MapCustomers(model);
         MapMedications(model);
+        MapStockBatches(model);
         foreach (var entity in model.Model.GetEntityTypes())
         {
             var table = entity.GetTableName();
