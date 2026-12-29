@@ -26,6 +26,9 @@ internal static partial class SessionEndpoints
             .WithName("openRequest").Accepts<Initial>("application/json").Produces(201);
         app.MapGet("/api/v1/customers/{customerId}", HandleCustomer)
             .WithMetadata(new CustomerRoute(Operation.Customer)).WithName("getCustomer");
+        app.MapGet("/api/v1/customers/{customerId}/medication-history", HandleCustomer)
+            .WithMetadata(new CustomerRoute(Operation.MedicationHistory)).WithName("getHistory")
+            .Produces<MedicationHistory>();
         app.MapPost("/api/v1/prescriptions/{requestId}/verifications", HandleCustomer)
             .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
             .WithName("verifyRequest").Accepts<Recheck>("application/json");
@@ -35,12 +38,13 @@ internal static partial class SessionEndpoints
     {
         var call = http.Features.Get<CustomerCall>();
         if (call == null) return Failure(http, 403, "accessDenied");
-        if (call.Operation == Operation.Customer)
+        if (call.Operation is Operation.Customer or Operation.MedicationHistory)
         {
             var request = http.Request.Headers["X-Request-Id"].ToString();
             var customer = (string?)http.Request.RouteValues["customerId"];
             return await sessions.Check(http, call.Version, null, null,
-                new CounterWork(call.Operation, false, (w, id) => flow.Profile(http, w, id, request, customer)))
+                new CounterWork(call.Operation, false, (w, id) =>
+                    flow.ReadVerified(http, w, id, request, customer, call.Operation)))
                 ?? Failure(http, 503, "unavailable");
         }
 

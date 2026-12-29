@@ -140,8 +140,8 @@ internal sealed class CustomerFlow(PrescriptionContext db, TimeProvider clock, C
         entries
     };
 
-    public async Task<CounterOutcome> Profile(HttpContext http, Workspace workspace, string assignment,
-        string requestId, string? customerId)
+    public async Task<CounterOutcome> ReadVerified(HttpContext http, Workspace workspace, string assignment,
+        string requestId, string? customerId, Operation operation)
     {
         if (!GrantMaintenance.IsIdentifier(requestId) || !GrantMaintenance.IsIdentifier(customerId))
             return Reject(http, 400, "invalidRequest");
@@ -161,6 +161,13 @@ internal sealed class CustomerFlow(PrescriptionContext db, TimeProvider clock, C
             slot.Clear();
             return Reject(http, 403, "accessDenied");
         }
+        if (operation == Operation.MedicationHistory)
+        {
+            var history = await MedicationHistory.Read(db, person, http.RequestAborted);
+            return history == null ? Reject(http, 503, "unavailable")
+                : new CounterOutcome(Results.Ok(history), true, "historyRead");
+        }
+        if (operation != Operation.Customer) return Reject(http, 403, "accessDenied");
         var today = await Today(workspace.Stores.Single());
         var age = today.Year - person.BirthDate.Year;
         if (today < person.BirthDate.AddYears(age)) age--;

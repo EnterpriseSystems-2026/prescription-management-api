@@ -54,9 +54,11 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
             var row = rows.SingleOrDefault();
             var now = clock.GetUtcNow().UtcDateTime;
 
+            var auditAction = access?.Work?.Operation == Operation.MedicationHistory
+                ? "HistoryRead" : access?.Operation?.ToString();
             async Task<SelectionResult> Deny(SelectionResult result, string? actor)
             {
-                if (!await audit.Write(reference, access?.Operation?.ToString() ?? "workspace",
+                if (!await audit.Write(reference, auditAction ?? "workspace",
                     "denied", result.ToString(), actor, actor == null ? null : row?.SelectedRole))
                     return SelectionResult.AuditUnavailable;
                 await transaction.CommitAsync();
@@ -166,7 +168,7 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                             await db.SaveChangesAsync();
                             await transaction.CommitAsync();
                         }
-                        if (!await audit.Write(reference, operation.ToString(), outcome.Success ? "success" : "denied",
+                        if (!await audit.Write(reference, auditAction!, outcome.Success ? "success" : "denied",
                             outcome.Reason, row.StaffId, row.SelectedRole, JsonSerializer.Serialize(previous)))
                             return SelectionResult.AuditUnavailable;
                         if (!work.Clearance)

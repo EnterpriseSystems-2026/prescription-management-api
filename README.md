@@ -65,7 +65,7 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Api --
 dotnet test --no-build
 ```
 
-Eight integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Nine integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
 1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX and REFERENCES on that schema. Only a needs temporary DROP for the empty rollback test. Run `dotnet test --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
@@ -76,7 +76,8 @@ Eight integration tests skip without a disposable target. Run each filter separa
 7. For KAN-53 grant r SELECT on customers, allergies and customer_conditions, SELECT and INSERT on prescription_requests and verifications, and SELECT, INSERT and UPDATE on session_encounters. Run `dotnet test --no-build --filter FullyQualifiedName~CustomerPersistenceRoundTrip`. The migration identity loads only synthetic fixtures on this disposable schema. Expect four customers, one request and pass, zero encounter rows and no live session. Confirm runtime customer updates, verification updates/deletes, request updates and direct slot deletion are denied. Repeat on a fresh target only.
 8. Keep these grants and the KAN-53 fixtures. Run `dotnet test --no-build --filter FullyQualifiedName~CustomerHttpRoundTrip`. The test adds synthetic K51 staff and three drafts. Expect four requests in total, no live sessions and no bound encounter. Run once per fresh target.
 9. Grant r SELECT only on prior_medications, medicines, request_items and completions. Check that INSERT, UPDATE and DELETE fail on each table. Run `dotnet test --no-build --filter FullyQualifiedName~MedicationPersistenceRoundTrip` once. It requires the KAN-51 Counter assignments at A and B. Expect two prior records, two medicines, six lines and three synthetic completions. Only two completed lines belong to C001.
-10. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
+10. Run `dotnet test --no-build --filter FullyQualifiedName~HistoryHttpRoundTrip --logger "console;verbosity=detailed"`. The test resets four disposable passwords, changes B to America/New_York, exercises both stores and seeds up to 1,000 prior records for C004. Check PT59 output. Verify zero live sessions and zero bound encounters.
+11. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
 
@@ -113,7 +114,7 @@ Use tracked EF updates for identity edits, loading the customer first and saving
 
 Inspect the fourth migration using `dotnet tool run dotnet-ef migrations script CustomerPersistence MedicationHistory -p src/PrescriptionManagement.Api --no-build`. It adds four tables (19 including migration history). Match parent binary collations explicitly in the SQL. Keep the existing request index on customer, state and request ID.
 
-The snapshot check accepts a null pair or a nonblank name with a nonnegative balance. Completion time requires UTC. Database keys enforce one completion per request and one line per request and medicine. KAN-69 must enforce completion state, same-store confirmation, immutability and movement reconciliation in the write transaction. Until then the partial supply fixtures are disposable only. No automatic seed, stock writes or history route are included.
+The snapshot check accepts a null pair or a nonblank name with a nonnegative balance. Completion time requires UTC. Database keys enforce one completion per request and one line per request and medicine. KAN-69 must enforce completion state, same-store confirmation, immutability and movement reconciliation in the write transaction. Until then the partial supply fixtures are disposable only. This migration includes no seed or stock writes.
 
 ## KAN-51 · Counter customer verification
 
@@ -126,3 +127,9 @@ Use the active Counter session over HTTPS with X-Context-Version. Both writes re
 An authorised lookup clears the prior binding in a separate commit. Only the latest generation may bind. Unknown, inactive and mismatched registrations return 403 matchFailed. CustomerVerification:AttemptsPerMinute defaults to five admissions per staff ID in a rolling 60 seconds across both writes. The sixth returns 429 with Retry-After. The window survives sign-in and workspace changes within one process. Use shared state before scaling out.
 
 Keep request bodies and identity answers out of logs. If audit persistence fails, withhold data and reconcile uncertain commits by reference before retrying. If clearance fails, the API expires the browser cookie and attempts server-side revocation. Check revocation after a storage outage.
+
+## KAN-59 · Medication history
+
+After a Counter match, call `GET /api/v1/customers/{customerId}/medication-history` over HTTPS with the protected cookie, `X-Context-Version` and the current `X-Request-Id`. The profile route still supplies age. A store switch requires another match. A successful history read requires a committed audit event.
+
+The response contains reviewedAt (UTC or null), status and entries. Rows mean recorded, an empty reviewed set means reviewedEmpty and an empty unreviewed set means unknown. All entries for this customer are returned across stores. A prior reference is a prior ID. A completed reference is an item ID with the captured medicine name and the supply date in the original store. Sort by date descending, null last, then source and reference in ordinal order. No paging or additional grants are required.
