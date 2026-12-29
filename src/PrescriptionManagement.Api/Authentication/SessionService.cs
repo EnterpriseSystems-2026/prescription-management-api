@@ -145,7 +145,7 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
         db.Entry(row).State = EntityState.Detached;
         var access = new SessionAccess(stamp!, limits.IdleMinutes, work?.Operation ?? policy?.Operation,
             policy == null ? null : () => policy.Resolve(http))
-        { Work = work };
+        { Work = work, MedicineId = policy?.MedicineId };
         var result = await selections.Apply(key, http.TraceIdentifier, choice, ticket == null ? null : Digest(ticket), access);
         switch (result)
         {
@@ -156,6 +156,12 @@ public sealed class SessionService(PrescriptionContext db, TimeProvider clock, S
                 if (work != null) return access.Response;
                 if (policy == null) return Results.Ok(access.View);
                 if (access.Scope == null) return Failure(http, 403, "accessDenied");
+                if (access.MedicineId != null)
+                {
+                    if (access.Stock == null) return Failure(http, 503, "unavailable");
+                    if (access.Stock.Error is { } error) return Failure(http, access.Stock.Status, error);
+                    http.Features.Set(access.Stock);
+                }
                 http.Features.Set(access.Scope);
                 return null;
             case SelectionResult.Uncertain: return Failure(http, 503, "outcomeUnknown");

@@ -69,6 +69,7 @@ internal static partial class SessionEndpoints
     public static void MapStaffSessions(this WebApplication app)
     {
         MapCustomerRoutes(app);
+        MapStockRoutes(app);
         var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
@@ -154,6 +155,18 @@ internal static partial class SessionEndpoints
                     var failure = policy == null ? Failure(http, 403, "accessDenied") : Failure(http, 400, "invalidRequest");
                     await failure.ExecuteAsync(http);
                     return;
+                }
+                if (metadata?.GetMetadata<StockRoute>() != null)
+                {
+                    var query = request.Query;
+                    if (!GrantMaintenance.IsIdentifier(request.RouteValues["storeId"] as string) ||
+                        query.Count != 1 || !query.TryGetValue("medicineId", out var medicine) ||
+                        medicine.Count != 1 || !GrantMaintenance.IsIdentifier(medicine[0]))
+                    {
+                        await Failure(http, 400, "invalidRequest").ExecuteAsync(http);
+                        return;
+                    }
+                    policy = policy with { MedicineId = medicine[0] };
                 }
                 var denied = await http.RequestServices.GetRequiredService<SessionService>().Check(http, version, null, policy);
                 if (denied != null)
