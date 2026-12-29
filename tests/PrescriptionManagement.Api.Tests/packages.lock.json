@@ -551,10 +551,28 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.AspNetCore.OpenApi": "[10.0.16, )",
+          "PrescriptionManagement.Application": "[1.0.0, )",
+          "PrescriptionManagement.Infrastructure": "[1.0.0, )"
+        }
+      },
+      "prescriptionmanagement.application": {
+        "type": "Project",
+        "dependencies": {
+          "PrescriptionManagement.Domain": "[1.0.0, )"
+        }
+      },
+      "prescriptionmanagement.domain": {
+        "type": "Project"
+      },
+      "prescriptionmanagement.infrastructure": {
+        "type": "Project",
+        "dependencies": {
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.16, )",
           "MySql.Data": "[26.10.0, )",
-          "MySql.EntityFrameworkCore": "[10.0.12, )"
+          "MySql.EntityFrameworkCore": "[10.0.12, )",
+          "PrescriptionManagement.Application": "[1.0.0, )",
+          "PrescriptionManagement.Domain": "[1.0.0, )"
         }
       }
     }

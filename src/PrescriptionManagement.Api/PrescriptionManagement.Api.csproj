@@ -6,10 +6,11 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PrescriptionManagement.Api.Tests" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
-    <PackageReference Include="MySql.EntityFrameworkCore" Version="10.0.12" />
-    <PackageReference Include="MySql.Data" Version="26.10.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\PrescriptionManagement.Application\PrescriptionManagement.Application.csproj" />
+    <ProjectReference Include="..\PrescriptionManagement.Infrastructure\PrescriptionManagement.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

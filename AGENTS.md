@@ -9,6 +9,12 @@ Read the relevant requirement in [the guide](https://github.com/EnterpriseSystem
 - Keep work inside this repository unless the task covers another folder. The workspace parent contains unrelated repositories. Never include credentials, real patient data or private peer assessments.
 - Keep actual test evidence separate from plans. Never invent Jira activity, feedback, approval or personal reflections.
 
+## Clean Architecture
+
+- Put entities and business rules in Domain, use cases and storage interfaces in Application, and EF Core, MySQL and audit persistence in Infrastructure. Keep HTTP, cookies, antiforgery and dependency registration in Api. Keep Domain and Application independent of ASP.NET Core and EF Core.
+- Use Infrastructure as the EF target and Api as startup. Keep migrations and the snapshot together. Preserve staff-first locking, encounter clearance, audit ordering and the shared scoped context.
+- Follow the [README](README.md#disposable-persistence-and-http-checks) for ordered disposable tests. Compare with the [regression evidence](docs/testing/KAN-103-verification.md). Report distinct cases separately from repeated runs, and disclose any temporary test changes.
+
 ## When implementing a story
 
 - Agree the API success and refusal examples with the frontend. Keep business checks in the API. Scope inventory by store and batch. Confirmation must be atomic and safe to retry.

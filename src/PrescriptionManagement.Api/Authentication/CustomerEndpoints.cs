@@ -1,12 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using PrescriptionManagement.Api.Persistence;
 
 namespace PrescriptionManagement.Api.Authentication;
-
-internal sealed record CounterWork(Operation Operation, bool Clearance,
-    Func<Workspace, string, Task<CounterOutcome>> Run);
-internal sealed record CounterOutcome(IResult? Response, bool Success, string Reason);
 
 internal static partial class SessionEndpoints
 {
@@ -44,7 +39,7 @@ internal static partial class SessionEndpoints
             var customer = (string?)http.Request.RouteValues["customerId"];
             return await sessions.Check(http, call.Version, null, null,
                 new CounterWork(call.Operation, false, (w, id) =>
-                    flow.ReadVerified(http, w, id, request, customer, call.Operation)))
+                    flow.ReadVerified(w, id, request, customer, call.Operation, http.RequestAborted)))
                 ?? Failure(http, 503, "unavailable");
         }
 
@@ -77,7 +72,13 @@ internal static partial class SessionEndpoints
         try
         {
             refusal = await sessions.Check(http, call.Version, null, null,
-                new CounterWork(call.Operation, true, (w, _) => flow.Begin(http, w)));
+                new CounterWork(call.Operation, true, async (w, _) =>
+                {
+                    var outcome = await flow.Begin(w);
+                    if (outcome.RetryAfter > 0)
+                        http.Response.Headers.RetryAfter = outcome.RetryAfter.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    return outcome;
+                }));
         }
         catch
         {
@@ -86,32 +87,27 @@ internal static partial class SessionEndpoints
         }
         if (refusal != null) return refusal;
         return await sessions.Check(http, call.Version, null, null,
-            new CounterWork(call.Operation, false, (w, id) => flow.Match(http, w, id, answers)))
+            new CounterWork(call.Operation, false, (w, id) => flow.Match(w, id, answers)))
             ?? Failure(http, 503, "unavailable");
     }
-}
 
-internal sealed class CustomerWindow(TimeProvider clock, IConfiguration configuration)
-{
-    private readonly int limit = configuration.GetValue("CustomerVerification:AttemptsPerMinute", 5) switch
+    internal static IResult? CounterResponse(HttpContext http, CounterOutcome outcome)
     {
-        > 0 and <= 1000 and var value => value,
-        _ => throw new InvalidOperationException("Invalid customer verification limit.")
-    };
-    private readonly Dictionary<string, Queue<DateTimeOffset>> attempts = new();
-
-    public int Admit(string staff)
-    {
-        lock (attempts)
+        if (!outcome.Success)
         {
-            var now = clock.GetUtcNow();
-            foreach (var item in attempts)
-                if (item.Value.Last() <= now) attempts.Remove(item.Key);
-            if (!attempts.TryGetValue(staff, out var window)) attempts[staff] = window = new();
-            while (window.TryPeek(out var expiry) && expiry <= now) window.Dequeue();
-            if (window.Count >= limit) return (int)Math.Ceiling((window.Peek() - now).TotalSeconds);
-            window.Enqueue(now.AddSeconds(60));
-            return 0;
+            var status = outcome.Reason switch
+            {
+                "invalidRequest" => 400,
+                "accessDenied" or "matchFailed" => 403,
+                "notFound" => 404,
+                "staleContext" or "staleRevision" or "terminalState" or "notReady" => 409,
+                "invalidInput" => 422,
+                "rateLimited" => 429,
+                _ => 503
+            };
+            return Failure(http, status, outcome.Reason);
         }
+        if (outcome.CreatedRequestId is { } id) return Results.Created("/api/v1/prescriptions/" + id, outcome.Body);
+        return outcome.Body == null ? null : Results.Ok(outcome.Body);
     }
 }
