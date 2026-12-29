@@ -13,7 +13,10 @@ public sealed record Encounter(string SessionId, long Version, string StoreId, s
 public sealed record AccessTarget(string[] Stores, string? OwnerStore = null,
     string? RequestId = null, string? CustomerId = null, int Revision = 0, Encounter? Match = null);
 
-public sealed record WorkspacePolicy(Operation Operation, Func<HttpContext, Task<AccessTarget>> Resolve);
+public sealed record WorkspacePolicy(Operation Operation, Func<HttpContext, Task<AccessTarget>> Resolve)
+{
+    internal string? MedicineId { get; init; }
+}
 
 public sealed record Workspace(string SessionId, string StaffId, long Version, string Role, string[] Stores)
 {

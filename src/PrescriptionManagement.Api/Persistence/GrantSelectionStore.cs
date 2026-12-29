@@ -20,6 +20,8 @@ internal sealed class SessionAccess(string stamp, int idleMinutes, Operation? op
     public AuthorisedScope? Scope { get; set; }
     public object? View { get; set; }
     public CounterWork? Work { get; init; }
+    public string? MedicineId { get; init; }
+    public StockRead? Stock { get; set; }
     public IResult? Response { get; set; }
 }
 
@@ -188,6 +190,17 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                     access.Scope = new AuthorisedScope(workspace, scope);
                     action = operation.ToString();
                     row.LastSeen = now;
+                    if (access.MedicineId is { } medicineId)
+                    {
+                        // Keep the session and grant locks until the result has been audited.
+                        access.Stock = await StockRead.Load(db, scope.Single(), medicineId, now);
+                        var error = access.Stock.Error;
+                        if (!await audit.Write(reference, action, error == null ? "success" : "denied",
+                            error ?? "stockRead", row.StaffId, row.SelectedRole, JsonSerializer.Serialize(scope)))
+                            return SelectionResult.AuditUnavailable;
+                        await transaction.CommitAsync();
+                        return SelectionResult.Current;
+                    }
                 }
                 else
                 {
