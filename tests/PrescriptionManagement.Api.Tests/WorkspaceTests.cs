@@ -10,7 +10,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using MySql.Data.MySqlClient;
 using PrescriptionManagement.Api.Authentication;
-using PrescriptionManagement.Api.Persistence;
 using static PrescriptionManagement.Api.Tests.SessionPersistenceTests;
 
 namespace PrescriptionManagement.Api.Tests;

@@ -11,7 +11,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MySql.Data.MySqlClient;
 using PrescriptionManagement.Api.Authentication;
-using PrescriptionManagement.Api.Persistence;
 using static PrescriptionManagement.Api.Tests.SessionPersistenceTests;
 
 namespace PrescriptionManagement.Api.Tests;
@@ -35,7 +34,7 @@ public sealed class CustomerApiTests
     public async Task StaffWindowIsAtomicAndExpiresExactlyAtSixtySeconds()
     {
         var clock = new Clock();
-        var window = new CustomerWindow(clock, new ConfigurationBuilder().Build());
+        var window = new CustomerWindow(clock);
         var results = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => Task.Run(() => window.Admit("A"))));
         Assert.Equal(5, results.Count(x => x == 0));
         Assert.Single(results, x => x == 60);

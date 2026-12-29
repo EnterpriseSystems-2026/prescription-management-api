@@ -3,9 +3,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.EntityFrameworkCore;
-using MySql.Data.MySqlClient;
-using PrescriptionManagement.Api.Persistence;
+using PrescriptionManagement.Infrastructure.Persistence;
+using PrescriptionManagement.Api.Stock;
+using PrescriptionManagement.Application.Stock;
 
 namespace PrescriptionManagement.Api.Authentication;
 
@@ -37,12 +37,13 @@ internal static partial class SessionEndpoints
             throw new InvalidOperationException("Invalid session limits.");
         services.AddSingleton(limits);
         services.AddSingleton<Admission>();
-        services.AddSingleton<CustomerWindow>();
+        services.AddSingleton(sp => new CustomerWindow(sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<IConfiguration>().GetValue("CustomerVerification:AttemptsPerMinute", 5)));
         services.AddScoped<CustomerFlow>();
-        services.AddSingleton<CredentialVerifier>();
+        services.AddSingleton<ISessionSecurity, SessionSecurity>();
+        services.AddScoped<SessionManager>();
         services.AddScoped<SessionService>();
-        services.AddScoped<GrantSelectionStore>();
-        services.AddScoped<AuditWriter>();
+        services.AddScoped<GetStockAvailability>();
         services.AddSingleton<IAntiforgeryAdditionalDataProvider, BrowserBinding>();
         services.AddAntiforgery(o =>
         {
@@ -54,22 +55,13 @@ internal static partial class SessionEndpoints
             o.Cookie.HttpOnly = true;
             o.Cookie.SameSite = SameSiteMode.Strict;
         });
-        services.AddDbContext<PrescriptionContext>((sp, options) =>
-        {
-            var raw = sp.GetRequiredService<IConfiguration>().GetConnectionString("Pms");
-            if (string.IsNullOrWhiteSpace(raw)) return;
-            var db = new MySqlConnectionStringBuilder(raw);
-            if (db.SslMode is not (MySqlSslMode.VerifyCA or MySqlSslMode.VerifyFull)
-                || db.UserID is "root" or "pms_migrate" || string.IsNullOrEmpty(db.Password))
-                throw new InvalidOperationException("Use a restricted TLS runtime connection.");
-            options.UseMySQL(raw);
-        });
+        services.AddPrescriptionStorage(sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Pms"));
     }
 
     public static void MapStaffSessions(this WebApplication app)
     {
         MapCustomerRoutes(app);
-        MapStockRoutes(app);
+        app.MapStockRoutes();
         var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
@@ -101,7 +93,7 @@ internal static partial class SessionEndpoints
         }
         catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
         if (choice?.GrantIds is not { Length: >= 1 and <= 100 } ids ||
-            ids.Any(id => !GrantMaintenance.IsIdentifier(id)) || ids.Distinct().Count() != ids.Length)
+            ids.Any(id => !Identifier.IsValid(id)) || ids.Distinct().Count() != ids.Length)
             return Failure(http, 422, "invalidInput");
         return await service.Check(http, version, ids, null) ?? Failure(http, 503, "unavailable");
     }
@@ -159,9 +151,9 @@ internal static partial class SessionEndpoints
                 if (metadata?.GetMetadata<StockRoute>() != null)
                 {
                     var query = request.Query;
-                    if (!GrantMaintenance.IsIdentifier(request.RouteValues["storeId"] as string) ||
+                    if (!Identifier.IsValid(request.RouteValues["storeId"] as string) ||
                         query.Count != 1 || !query.TryGetValue("medicineId", out var medicine) ||
-                        medicine.Count != 1 || !GrantMaintenance.IsIdentifier(medicine[0]))
+                        medicine.Count != 1 || !Identifier.IsValid(medicine[0]))
                     {
                         await Failure(http, 400, "invalidRequest").ExecuteAsync(http);
                         return;

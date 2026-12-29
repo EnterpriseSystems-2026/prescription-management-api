@@ -12,7 +12,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MySql.Data.MySqlClient;
 using PrescriptionManagement.Api.Authentication;
-using PrescriptionManagement.Api.Persistence;
 using Xunit.Abstractions;
 using static PrescriptionManagement.Api.Tests.SessionPersistenceTests;
 
