@@ -129,6 +129,51 @@ namespace PrescriptionManagement.Api.Migrations
                     b.ToTable("audit_events", (string)null);
                 });
 
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.Completion", b =>
+                {
+                    b.Property<string>("RequestId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("request_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<DateTime>("CompletedAt")
+                        .HasColumnType("datetime(6)")
+                        .HasColumnName("completed_at");
+
+                    b.Property<string>("ConfirmedBy")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("confirmed_by")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("ReceiptRef")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("receipt_ref")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.HasKey("RequestId")
+                        .HasName("pk_completions");
+
+                    b.HasIndex("ConfirmedBy")
+                        .HasDatabaseName("ix_completions_confirmed_by");
+
+                    b.HasIndex("ReceiptRef")
+                        .IsUnique()
+                        .HasDatabaseName("uq_completions_receipt_ref");
+
+                    b.HasIndex("CompletedAt", "RequestId")
+                        .HasDatabaseName("ix_completions_completed_at_request_id");
+
+                    b.ToTable("completions", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_completion_receipt", "CHAR_LENGTH(TRIM(receipt_ref)) > 0");
+                        });
+                });
+
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.Customer", b =>
                 {
                     b.Property<string>("CustomerId")
@@ -220,6 +265,35 @@ namespace PrescriptionManagement.Api.Migrations
                         .HasDatabaseName("ix_customer_conditions_customer_id");
 
                     b.ToTable("customer_conditions", (string)null);
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.Medicine", b =>
+                {
+                    b.Property<string>("MedicineId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("medicine_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("display_name");
+
+                    b.Property<bool>("DobCheck")
+                        .HasColumnType("tinyint(1)")
+                        .HasColumnName("dob_check");
+
+                    b.HasKey("MedicineId")
+                        .HasName("pk_medicines");
+
+                    b.ToTable("medicines", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_medicine_dob", "dob_check IN (0,1)");
+
+                            t.HasCheckConstraint("ck_medicine_name", "CHAR_LENGTH(TRIM(display_name)) > 0");
+                        });
                 });
 
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.OrganisationGrant", b =>
@@ -319,6 +393,109 @@ namespace PrescriptionManagement.Api.Migrations
                             t.HasCheckConstraint("ck_request_revision", "revision > 0");
 
                             t.HasCheckConstraint("ck_request_state", "state IN ('draft','pendingId','ready','refused','cancelled','completed')");
+                        });
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.PriorMedication", b =>
+                {
+                    b.Property<string>("PriorId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("prior_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("CustomerId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("customer_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("MedicineName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("medicine_name");
+
+                    b.Property<string>("SourceRef")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("source_ref")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<DateTime?>("TakenOn")
+                        .HasColumnType("date")
+                        .HasColumnName("taken_on");
+
+                    b.HasKey("PriorId")
+                        .HasName("pk_prior_medications");
+
+                    b.HasIndex("SourceRef")
+                        .IsUnique()
+                        .HasDatabaseName("uq_prior_medications_source_ref");
+
+                    b.HasIndex("CustomerId", "TakenOn", "PriorId")
+                        .HasDatabaseName("ix_prior_medications_customer_id_taken_on_prior_id");
+
+                    b.ToTable("prior_medications", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_prior_name", "CHAR_LENGTH(TRIM(medicine_name)) > 0");
+
+                            t.HasCheckConstraint("ck_prior_source", "CHAR_LENGTH(TRIM(source_ref)) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.RequestItem", b =>
+                {
+                    b.Property<string>("ItemId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("item_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("MedicineId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("medicine_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("MedicineNameSnapshot")
+                        .HasMaxLength(150)
+                        .HasColumnType("varchar(150)")
+                        .HasColumnName("medicine_name_snapshot");
+
+                    b.Property<string>("RequestId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("request_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<int>("Units")
+                        .HasColumnType("int")
+                        .HasColumnName("units");
+
+                    b.Property<int?>("UsableAfter")
+                        .HasColumnType("int")
+                        .HasColumnName("usable_after");
+
+                    b.HasKey("ItemId")
+                        .HasName("pk_request_items");
+
+                    b.HasIndex("MedicineId", "RequestId")
+                        .HasDatabaseName("ix_request_items_medicine_id_request_id");
+
+                    b.HasIndex("RequestId", "MedicineId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_request_items_request_id_medicine_id");
+
+                    b.ToTable("request_items", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_item_snapshot", "(usable_after IS NULL AND medicine_name_snapshot IS NULL) OR (usable_after IS NOT NULL AND usable_after >= 0 AND medicine_name_snapshot IS NOT NULL AND CHAR_LENGTH(TRIM(medicine_name_snapshot)) > 0)");
+
+                            t.HasCheckConstraint("ck_item_units", "units > 0");
                         });
                 });
 
@@ -756,6 +933,23 @@ namespace PrescriptionManagement.Api.Migrations
                         .HasConstraintName("fk_audit_events_staff");
                 });
 
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.Completion", b =>
+                {
+                    b.HasOne("PrescriptionManagement.Api.Persistence.StaffAssignment", null)
+                        .WithMany()
+                        .HasForeignKey("ConfirmedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_completions_staff_assignments");
+
+                    b.HasOne("PrescriptionManagement.Api.Persistence.PrescriptionRequest", null)
+                        .WithOne()
+                        .HasForeignKey("PrescriptionManagement.Api.Persistence.Completion", "RequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_completions_prescription_requests");
+                });
+
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.CustomerCondition", b =>
                 {
                     b.HasOne("PrescriptionManagement.Api.Persistence.Customer", null)
@@ -791,6 +985,33 @@ namespace PrescriptionManagement.Api.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_prescription_requests_staff_assignments");
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.PriorMedication", b =>
+                {
+                    b.HasOne("PrescriptionManagement.Api.Persistence.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_prior_medications_customers");
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.RequestItem", b =>
+                {
+                    b.HasOne("PrescriptionManagement.Api.Persistence.Medicine", null)
+                        .WithMany()
+                        .HasForeignKey("MedicineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_request_items_medicines");
+
+                    b.HasOne("PrescriptionManagement.Api.Persistence.PrescriptionRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_request_items_prescription_requests");
                 });
 
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.SessionAssignment", b =>

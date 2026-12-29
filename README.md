@@ -65,7 +65,7 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Api --
 dotnet test --no-build
 ```
 
-Seven integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Eight integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
 1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX and REFERENCES on that schema. Only a needs temporary DROP for the empty rollback test. Run `dotnet test --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
@@ -75,7 +75,8 @@ Seven integration tests skip without a disposable target. Run each filter separa
 6. Keep the same runtime grants. Run `dotnet test --no-build --filter FullyQualifiedName~WorkspaceHttpRoundTrip`. Test-only routes exercise cross-store policies. Expect ten additional committed workspace changes and zero live sessions. No fixture handlers are mapped in the API.
 7. For KAN-53 grant r SELECT on customers, allergies and customer_conditions, SELECT and INSERT on prescription_requests and verifications, and SELECT, INSERT and UPDATE on session_encounters. Run `dotnet test --no-build --filter FullyQualifiedName~CustomerPersistenceRoundTrip`. The migration identity loads only synthetic fixtures on this disposable schema. Expect four customers, one request and pass, zero encounter rows and no live session. Confirm runtime customer updates, verification updates/deletes, request updates and direct slot deletion are denied. Repeat on a fresh target only.
 8. Keep these grants and the KAN-53 fixtures. Run `dotnet test --no-build --filter FullyQualifiedName~CustomerHttpRoundTrip`. The test adds synthetic K51 staff and three drafts. Expect four requests in total, no live sessions and no bound encounter. Run once per fresh target.
-9. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
+9. Grant r SELECT only on prior_medications, medicines, request_items and completions. Check that INSERT, UPDATE and DELETE fail on each table. Run `dotnet test --no-build --filter FullyQualifiedName~MedicationPersistenceRoundTrip` once. It requires the KAN-51 Counter assignments at A and B. Expect two prior records, two medicines, six lines and three synthetic completions. Only two completed lines belong to C001.
+10. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal. Never roll back a populated database with this migration.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
 
@@ -107,6 +108,12 @@ Use tracked EF updates for identity edits, loading the customer first and saving
 - [System analysis, user stories and sprints](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/02-system-analysis/System-Analysis-and-Sprint-Plan.md)
 - [Testing plan including Playwright](https://github.com/EnterpriseSystems-2026/prescription-management-docs/blob/dev/04-testing/Testing-Strategy.md)
 - [Codex repository instructions](AGENTS.md) and [story verification skill](.agents/skills/verify-prescription-story/SKILL.md)
+
+## KAN-61 · Medication history persistence
+
+Inspect the fourth migration using `dotnet tool run dotnet-ef migrations script CustomerPersistence MedicationHistory -p src/PrescriptionManagement.Api --no-build`. It adds four tables (19 including migration history). Match parent binary collations explicitly in the SQL. Keep the existing request index on customer, state and request ID.
+
+The snapshot check accepts a null pair or a nonblank name with a nonnegative balance. Completion time requires UTC. Database keys enforce one completion per request and one line per request and medicine. KAN-69 must enforce completion state, same-store confirmation, immutability and movement reconciliation in the write transaction. Until then the partial supply fixtures are disposable only. No automatic seed, stock writes or history route are included.
 
 ## KAN-51 · Counter customer verification
 

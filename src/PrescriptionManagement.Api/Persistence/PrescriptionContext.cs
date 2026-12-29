@@ -93,6 +93,7 @@ public sealed partial class PrescriptionContext(DbContextOptions<PrescriptionCon
         audit.HasIndex(x => x.CorrelationId);
 
         MapCustomers(model);
+        MapMedications(model);
         foreach (var entity in model.Model.GetEntityTypes())
         {
             var table = entity.GetTableName();
