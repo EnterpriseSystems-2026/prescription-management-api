@@ -3,6 +3,22 @@ COMP70047 Enterprise Systems | Prescription Management System prototype | ASP.NE
 
 The .NET 10 backend supports staff sessions, workspace selection, customer verification, medication history and read-only stock lookups. See [KAN-55](#kan-55--store-stock-reads) for the stock routes and role boundaries.
 
+## Solution structure
+
+[KAN-98](https://enterprisesystems-2026.atlassian.net/browse/KAN-98) establishes four production projects in [PrescriptionManagement.slnx](PrescriptionManagement.slnx). All projects inherit .NET 10, nullable reference types, implicit usings and package locking from [Directory.Build.props](Directory.Build.props).
+
+| Project under PrescriptionManagement | Direct project references | Intended responsibility |
+| --- | --- | --- |
+| Domain | None | Business rules and entities |
+| Application | Domain | Use cases and interfaces for external operations |
+| Infrastructure | Application, Domain | Persistence and implementations of application interfaces |
+| Api | Application, Infrastructure | HTTP endpoints, middleware and dependency registration |
+| Api.Tests | Api | Regression tests for the host and existing behaviour |
+
+The three class libraries start empty. Api still contains all feature code, EF Core mappings, migrations and MySQL dependencies. Keep Domain and Application free of ASP.NET Core and database dependencies as features move. Api remains the startup project and the target for EF commands.
+
+Use `dotnet sln list` to check membership and `dotnet reference list --project src/PrescriptionManagement.Api` to inspect direct references. Substitute another project directory to check each row. Compare behaviour with the [KAN-97 baseline](docs/testing/KAN-97-regression-baseline.md) and [OpenAPI snapshot](docs/testing/KAN-97-openapi.json).
+
 ## Run locally
 
 Use the repository root and .NET SDK 10.0.405. Check `dotnet --version` here. On Windows use `Get-Command dotnet` to check the executable if another installation takes precedence. The SDK pin is exact.
