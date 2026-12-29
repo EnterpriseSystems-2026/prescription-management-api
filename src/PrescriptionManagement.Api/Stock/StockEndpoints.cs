@@ -32,8 +32,8 @@ internal sealed record StockRead(InventoryView? Value, int Status, string? Error
     internal static StockRead From(StockResult result) => result switch
     {
         StockResult.Success success => new(success.Inventory, 200, null),
-        StockResult.MissingStore => new(null, 403, "accessDenied"),
-        StockResult.UnknownMedicine => new(null, 404, "unknownMedicine"),
-        _ => new(null, 503, "unavailable")
+        StockResult.MissingStore => new(null, 403, result.Error),
+        StockResult.UnknownMedicine => new(null, 404, result.Error),
+        _ => new(null, 503, result.Error)
     };
 }

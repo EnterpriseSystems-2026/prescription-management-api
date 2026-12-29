@@ -2,7 +2,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrescriptionManagement.Api.Authentication;
-using PrescriptionManagement.Api.Persistence;
 using PrescriptionManagement.Api.Stock;
 using static PrescriptionManagement.Api.Tests.SessionPersistenceTests;
 
@@ -93,7 +92,8 @@ public sealed class GrantIntegrityTests
         await using var rival = Open("r");
         await using var outage = Open("r", new FailAudit());
         GrantSelectionStore Store(PrescriptionContext context) =>
-            new(context, clock, NullLogger<AuditWriter>.Instance, new(new EfStockReader(context)));
+            new(context, clock, NullLogger<AuditWriter>.Instance, new(new EfStockReader(context)),
+                new AuditWriter(context, clock, NullLogger<AuditWriter>.Instance));
         var store = Store(runtime);
         var broken = Store(outage);
         async Task CheckState(int version, string role, int links)

@@ -9,6 +9,14 @@ public sealed record InventoryView(StockSummary Summary, int PhysicalUnits, Batc
 
 public abstract record StockResult
 {
+    public string? Error => this switch
+    {
+        Success => null,
+        MissingStore => "accessDenied",
+        UnknownMedicine => "unknownMedicine",
+        _ => "unavailable"
+    };
+
     public sealed record Success(InventoryView Inventory) : StockResult;
     public sealed record MissingStore : StockResult;
     public sealed record UnknownMedicine : StockResult;
