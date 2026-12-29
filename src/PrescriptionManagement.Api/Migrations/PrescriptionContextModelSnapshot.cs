@@ -821,6 +821,64 @@ namespace PrescriptionManagement.Api.Migrations
                         });
                 });
 
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.StockBatch", b =>
+                {
+                    b.Property<string>("BatchId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("batch_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<DateTime>("ExpiresOn")
+                        .HasColumnType("date")
+                        .HasColumnName("expires_on");
+
+                    b.Property<string>("LotCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("lot_code")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("MedicineId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("medicine_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<int>("OnHand")
+                        .HasColumnType("int")
+                        .HasColumnName("on_hand");
+
+                    b.Property<string>("StoreId")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("store_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.HasKey("BatchId")
+                        .HasName("pk_stock_batches");
+
+                    b.HasIndex("MedicineId")
+                        .HasDatabaseName("ix_stock_batches_medicine_id");
+
+                    b.HasIndex("StoreId", "MedicineId", "LotCode")
+                        .IsUnique()
+                        .HasDatabaseName("uq_stock_batches_store_id_medicine_id_lot_code");
+
+                    b.HasIndex("StoreId", "MedicineId", "ExpiresOn", "BatchId")
+                        .HasDatabaseName("ix_stock_batches_store_id_medicine_id_expires_on_batch_id");
+
+                    b.ToTable("stock_batches", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_stock_lot", "REGEXP_LIKE(lot_code, '[^[:space:]]')");
+
+                            t.HasCheckConstraint("ck_stock_on_hand", "on_hand >= 0");
+                        });
+                });
+
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.Store", b =>
                 {
                     b.Property<string>("StoreId")
@@ -1094,6 +1152,23 @@ namespace PrescriptionManagement.Api.Migrations
                         .HasPrincipalKey("GrantId", "StaffId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_staff_sessions_organisation_grants");
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Api.Persistence.StockBatch", b =>
+                {
+                    b.HasOne("PrescriptionManagement.Api.Persistence.Medicine", null)
+                        .WithMany()
+                        .HasForeignKey("MedicineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_batches_medicines");
+
+                    b.HasOne("PrescriptionManagement.Api.Persistence.Store", null)
+                        .WithMany()
+                        .HasForeignKey("StoreId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_batches_stores");
                 });
 
             modelBuilder.Entity("PrescriptionManagement.Api.Persistence.Verification", b =>
