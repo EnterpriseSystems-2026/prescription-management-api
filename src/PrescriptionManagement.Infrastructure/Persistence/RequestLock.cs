@@ -6,6 +6,9 @@ namespace PrescriptionManagement.Infrastructure.Persistence;
 
 public sealed partial class PrescriptionContext
 {
+    // Only the owner executing under the exclusive request lock may pass the pending check.
+    internal string? ExecutingOperation { get; set; }
+
     // Call after staff/session and grant checks, before customer and medicine
     // locks. A tracked instance could hide the winner's state after a wait.
     public async Task<PrescriptionRequest?> LockRequestForUpdate(string requestId, CancellationToken token)

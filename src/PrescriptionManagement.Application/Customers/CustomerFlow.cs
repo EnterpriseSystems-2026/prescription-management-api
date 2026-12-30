@@ -345,7 +345,7 @@ public sealed class CustomerFlow(ICustomerStore db, IStockReader stock, TimeProv
             request.Revision,
             request.State,
             productOutcome
-        }, true, "statusRead",
+        }, true, "statusRead", OperationVersion: FormattableString.Invariant($"{locked.Generation}-{request.State}"),
             AuditScope: JsonSerializer.Serialize(new
             {
                 storeId = workspace.Stores.Single(), requestId = request.RequestId, revision = request.Revision

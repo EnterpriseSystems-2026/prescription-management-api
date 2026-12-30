@@ -168,16 +168,30 @@ public sealed class VerificationApiTests
             return body.GetProperty("requestId").GetString()!;
         }
 
-        async Task<HttpResponseMessage> PatchJson(HttpClient c, string url, object payload) =>
-            await c.SendAsync(new HttpRequestMessage(HttpMethod.Patch, url)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
-            });
+        Task<HttpResponseMessage> PatchJson(HttpClient c, string url, object payload) =>
+            c.SendOperation(HttpMethod.Patch, url, payload);
 
         using var counter = await SignIn("counter", "K51counter");
 
         // ID01 + ID19: First select flagged M101 -> rev 2 pendingId / productDob, identical repeat is no-op.
         var req1 = await OpenDraft(counter);
+        var resource = $"{open}/{req1}";
+        var version = await counter.VersionFor(resource);
+        Assert.Equal("0-draft", version);
+        var delayed = Guid.NewGuid();
+        var line = new { expectedRevision = 1, medicineId = "M101", units = 1 };
+        Assert.Equal(HttpStatusCode.BadRequest, (await counter.PatchAsJsonAsync(resource, line)).StatusCode);
+        var unknown = await counter.PostOperation(resource + "/reconcile",
+            new { expectedRevision = 1, action = "inspect" }, delayed, version);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, unknown.StatusCode);
+        var fenced = await counter.PostOperation(resource + "/reconcile",
+            new { expectedRevision = 1, action = "fence" }, delayed, version);
+        Assert.Equal("aborted", (await fenced.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("operationStatus").GetString());
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await counter.SendOperation(HttpMethod.Patch, resource, line, delayed, version)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await counter.SendOperation(HttpMethod.Patch, resource, line, Guid.NewGuid(), version)).StatusCode);
+        Assert.False(seed.Set<RequestItem>().Any(x => x.RequestId == req1));
         var sel1 = await PatchJson(counter, $"{open}/{req1}", new { expectedRevision = 1, medicineId = "M101", units = 1 });
         Assert.Equal(HttpStatusCode.OK, sel1.StatusCode);
         Assert.Equal("no-store", sel1.Headers.CacheControl?.ToString());
@@ -199,10 +213,10 @@ public sealed class VerificationApiTests
         Assert.Equal("staleRevision", (await stale.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
 
         // ID09: Reject extra document field, unknown type, invalid quantity, invalid outcome.
-        var extraField = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
+        var extraField = await counter.PostOperation($"{open}/{req1}/verifications",
             new { expectedRevision = 2, type = "productDob", outcome = "pass", documentNumber = "AB123" });
         Assert.Equal(HttpStatusCode.BadRequest, extraField.StatusCode);
-        var badOutcome = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
+        var badOutcome = await counter.PostOperation($"{open}/{req1}/verifications",
             new { expectedRevision = 2, type = "productDob", outcome = "override" });
         Assert.Equal(HttpStatusCode.UnprocessableEntity, badOutcome.StatusCode);
         var badUnits = await PatchJson(counter, $"{open}/{req1}", new { expectedRevision = 2, medicineId = "M101", units = 0 });
@@ -210,22 +224,45 @@ public sealed class VerificationApiTests
         Assert.Equal("invalidQuantity", (await badUnits.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
 
         // ID14: Audit outage rolls back product decision.
+        var decisionId = Guid.NewGuid();
+        version = await counter.VersionFor(resource);
+        var decisionBody = new { expectedRevision = 2, type = "productDob", outcome = "pass" };
         probe.Fail = "productDob:pass";
-        var auditFail = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
-            new { expectedRevision = 2, type = "productDob", outcome = "pass" });
+        var auditFail = await counter.PostOperation(resource + "/verifications", decisionBody, decisionId, version);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, auditFail.StatusCode);
         probe.Fail = null;
 
+        // The failed transaction leaves its durable reservation. No implicit replay or cancellation.
+        Assert.Equal(HttpStatusCode.Conflict, (await counter.GetAsync(resource)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await counter.PostOperation(resource + "/verifications", decisionBody, decisionId, version)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await counter.PostOperation(resource + "/cancel", new { expectedRevision = 2 }, Guid.NewGuid(), version)).StatusCode);
+        var abort = await counter.PostOperation(resource + "/reconcile",
+            new { expectedRevision = 2, action = "fence" }, decisionId, version);
+        Assert.Equal("aborted", (await abort.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("operationStatus").GetString());
+        Assert.False(seed.Set<Verification>().Any(x => x.RequestId == req1 && x.CheckType == "productDob"));
+
         // ID03: Explicit pass -> ready / confirm, replay rejected, GET status returns pass.
-        var passRes = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
-            new { expectedRevision = 2, type = "productDob", outcome = "pass" });
+        var passId = Guid.NewGuid();
+        version = await counter.VersionFor(resource);
+        var passRes = await counter.PostOperation(resource + "/verifications", decisionBody, passId, version);
         Assert.Equal(HttpStatusCode.OK, passRes.StatusCode);
         var jp = await passRes.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal((2, "ready", "confirm"), (
             jp.GetProperty("revision").GetInt32(),
             jp.GetProperty("state").GetString(),
             jp.GetProperty("next").GetString()));
-        var replayPass = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
+        foreach (var action in new[] { "inspect", "fence" })
+        {
+            var recovery = await counter.PostOperation(resource + "/reconcile",
+                new { expectedRevision = 2, action }, passId, version);
+            Assert.Equal("committed", (await recovery.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("operationStatus").GetString());
+        }
+        Assert.Equal(HttpStatusCode.Conflict,
+            (await counter.PostOperation(resource + "/verifications", decisionBody, passId, version)).StatusCode);
+        Assert.Equal(1, seed.Set<Verification>().Count(x => x.RequestId == req1 && x.CheckType == "productDob"));
+        var replayPass = await counter.PostOperation($"{open}/{req1}/verifications",
             new { expectedRevision = 2, type = "productDob", outcome = "pass" });
         Assert.Equal(HttpStatusCode.Conflict, replayPass.StatusCode);
         var status1 = await counter.GetFromJsonAsync<JsonElement>($"{open}/{req1}");
@@ -244,10 +281,10 @@ public sealed class VerificationApiTests
             je.GetProperty("next").GetString(),
             je.GetProperty("line").GetProperty("units").GetInt32()));
         // Encounter cleared -> cannot submit productDob before rematch.
-        Assert.Equal(HttpStatusCode.Forbidden, (await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
+        Assert.Equal(HttpStatusCode.Forbidden, (await counter.PostOperation($"{open}/{req1}/verifications",
             new { expectedRevision = 3, type = "productDob", outcome = "pass" })).StatusCode);
         // Rematch customer at rev 3 -> evaluates M101 -> pendingId / productDob.
-        var rematch3 = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
+        var rematch3 = await counter.PostOperation($"{open}/{req1}/verifications",
             new { expectedRevision = 3, type = "customerMatch", name = "Alex Example", birthDate = "2000-01-15" });
         Assert.Equal(HttpStatusCode.OK, rematch3.StatusCode);
         var jr3 = await rematch3.Content.ReadFromJsonAsync<JsonElement>();
@@ -258,7 +295,7 @@ public sealed class VerificationApiTests
         // Replace M101 with unflagged M102 -> rev 4 draft, rematch -> ready / confirm.
         var swap = await PatchJson(counter, $"{open}/{req1}", new { expectedRevision = 3, medicineId = "M102", units = 2 });
         Assert.Equal(HttpStatusCode.OK, swap.StatusCode);
-        var rematch4 = await counter.PostAsJsonAsync($"{open}/{req1}/verifications",
+        var rematch4 = await counter.PostOperation($"{open}/{req1}/verifications",
             new { expectedRevision = 4, type = "customerMatch", name = "Alex Example", birthDate = "2000-01-15" });
         Assert.Equal(HttpStatusCode.OK, rematch4.StatusCode);
         var jr4 = await rematch4.Content.ReadFromJsonAsync<JsonElement>();
@@ -272,7 +309,7 @@ public sealed class VerificationApiTests
         var sel2 = await PatchJson(counter, $"{open}/{req2}", new { expectedRevision = 1, medicineId = "M102", units = 1 });
         Assert.Equal(HttpStatusCode.OK, sel2.StatusCode);
         Assert.Equal("ready", (await sel2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
-        Assert.Equal(HttpStatusCode.Conflict, (await counter.PostAsJsonAsync($"{open}/{req2}/verifications",
+        Assert.Equal(HttpStatusCode.Conflict, (await counter.PostOperation($"{open}/{req2}/verifications",
             new { expectedRevision = 2, type = "productDob", outcome = "pass" })).StatusCode);
 
         // ID04: Fail and unavailable end processing authority, remain readable via GET status.
@@ -280,14 +317,14 @@ public sealed class VerificationApiTests
         {
             var r = await OpenDraft(counter);
             (await PatchJson(counter, $"{open}/{r}", new { expectedRevision = 1, medicineId = "M101", units = 1 })).EnsureSuccessStatusCode();
-            var dec = await counter.PostAsJsonAsync($"{open}/{r}/verifications",
+            var dec = await counter.PostOperation($"{open}/{r}/verifications",
                 new { expectedRevision = 2, type = "productDob", outcome });
             Assert.Equal(HttpStatusCode.OK, dec.StatusCode);
             var jd = await dec.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal(("refused", "stop"), (jd.GetProperty("state").GetString(), jd.GetProperty("next").GetString()));
             var st = await counter.GetFromJsonAsync<JsonElement>($"{open}/{r}");
             Assert.Equal(("refused", outcome), (st.GetProperty("state").GetString(), st.GetProperty("productOutcome").GetString()));
-            Assert.Equal(HttpStatusCode.Conflict, (await counter.PostAsJsonAsync($"{open}/{r}/cancel", new { expectedRevision = 2 })).StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, (await counter.PostOperation($"{open}/{r}/cancel", new { expectedRevision = 2 })).StatusCode);
         }
 
         // ID08: Stock boundaries (11 > 10 usable, expired M104, zero M105, unknown M999, exact 10).
@@ -303,7 +340,7 @@ public sealed class VerificationApiTests
         await seed.Database.ExecuteSqlRawAsync("UPDATE medicines SET dob_check = 0 WHERE medicine_id = 'M101'");
         try
         {
-            var changed = await counter.PostAsJsonAsync($"{open}/{reqStock}/verifications",
+            var changed = await counter.PostOperation($"{open}/{reqStock}/verifications",
                 new { expectedRevision = 2, type = "productDob", outcome = "pass" });
             Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
             Assert.Equal("ruleChanged", (await changed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
@@ -321,11 +358,11 @@ public sealed class VerificationApiTests
             var pendingStatus = await counter.GetAsync($"{open}/{reqStock}");
             Assert.Equal(HttpStatusCode.Conflict, pendingStatus.StatusCode);
             Assert.Equal("savePending", (await pendingStatus.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
-            var pendingCancel = await counter.PostAsJsonAsync($"{open}/{reqStock}/cancel", new { expectedRevision = 2 });
+            var pendingCancel = await counter.PostOperation($"{open}/{reqStock}/cancel", new { expectedRevision = 2 });
             Assert.Equal(HttpStatusCode.Conflict, pendingCancel.StatusCode);
             tx.Rollback();
         }
-        var cancelled = await counter.PostAsJsonAsync($"{open}/{reqStock}/cancel", new { expectedRevision = 2 });
+        var cancelled = await counter.PostOperation($"{open}/{reqStock}/cancel", new { expectedRevision = 2 });
         Assert.Equal(HttpStatusCode.OK, cancelled.StatusCode);
         Assert.Equal("cancelled", (await cancelled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
         var cancelledStatus = await counter.GetFromJsonAsync<JsonElement>($"{open}/{reqStock}");

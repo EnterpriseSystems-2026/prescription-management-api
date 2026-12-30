@@ -17,6 +17,8 @@ internal static partial class SessionEndpoints
         [property: JsonPropertyName("type")] string? Type, [property: JsonPropertyName("outcome")] string? Outcome);
     private sealed record EditRequest([property: JsonPropertyName("expectedRevision")] int? Revision,
         [property: JsonPropertyName("medicineId")] string? MedicineId, [property: JsonPropertyName("units")] int? Units);
+    private sealed record ReconcileRequest([property: JsonPropertyName("expectedRevision")] int ExpectedRevision,
+        [property: JsonPropertyName("action")] string Action);
     private sealed record CancelRequest([property: JsonPropertyName("expectedRevision")] int? Revision);
 
     private static void MapCustomerRoutes(WebApplication app)
@@ -37,6 +39,9 @@ internal static partial class SessionEndpoints
         app.MapPost("/api/v1/prescriptions/{requestId}/verifications", HandleCustomer)
             .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
             .WithName("verifyRequest").Accepts<Recheck>("application/json");
+        app.MapPost("/api/v1/prescriptions/{requestId}/reconcile", HandleReconcile)
+            .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
+            .WithName("reconcileRequest").Accepts<ReconcileRequest>("application/json");
         app.MapPost("/api/v1/prescriptions/{requestId}/cancel", HandleCancelRequest)
             .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
             .WithName("cancelRequest").Accepts<CancelRequest>("application/json");
@@ -48,6 +53,60 @@ internal static partial class SessionEndpoints
         var bytes = new byte[8193];
         var length = await http.Request.Body.ReadAtLeastAsync(bytes, bytes.Length, false, http.RequestAborted);
         return length > 8192 ? (null, 0) : (bytes, length);
+    }
+
+    // The client captures both headers before dispatch. Never infer a missing
+    // version from the current row: a delayed write would inherit a fresh fence.
+    private static CounterAttempt? Attempt(HttpContext http, int? revision, AttemptPhase phase)
+    {
+        var request = http.Request;
+        var id = request.RouteValues["requestId"] as string;
+        var version = request.Headers["X-Operation-Version"].ToString().Split('-');
+        if (!Identifier.IsValid(id) || revision is null or < 1 ||
+            !Guid.TryParseExact(request.Headers["X-Operation-Id"].ToString(), "N", out var operation) ||
+            operation == Guid.Empty || version.Length != 2 ||
+            !long.TryParse(version[0], System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var generation) ||
+            generation % 2 != 0 || generation > long.MaxValue - 2 ||
+            version[1] is not ("draft" or "pendingId" or "ready" or "refused" or "cancelled"))
+            return null;
+        return new(id!, operation, generation, version[1], revision.Value, phase);
+    }
+
+    private static Task<CounterOutcome> Admit(Workspace _, string __) =>
+        Task.FromResult(new CounterOutcome(null, true, "operationReserved"));
+
+    private static async Task<IResult> WriteRequest(HttpContext http, SessionService sessions,
+        CustomerCall call, int? revision, Func<Workspace, string, Task<CounterOutcome>> write)
+    {
+        var attempt = Attempt(http, revision, AttemptPhase.Reserve);
+        if (attempt == null) return Failure(http, 400, "invalidRequest");
+        var refusal = await sessions.Check(http, call.Version, null, null,
+            new CounterWork(call.Operation, false, Admit, attempt));
+        if (refusal != null) return refusal;
+        return await sessions.Check(http, call.Version, null, null,
+            new CounterWork(call.Operation, false, write, attempt with { Phase = AttemptPhase.Complete }))
+            ?? Failure(http, 503, "outcomeUnknown");
+    }
+
+    private static async Task<IResult> HandleReconcile(HttpContext http, SessionService sessions)
+    {
+        var call = http.Features.Get<CustomerCall>();
+        if (call == null) return Failure(http, 403, "accessDenied");
+        ReconcileRequest? input;
+        try
+        {
+            var (bytes, length) = await ReadJsonBody(http);
+            if (bytes == null) return Failure(http, 400, "invalidRequest");
+            input = JsonSerializer.Deserialize<ReconcileRequest>(bytes.AsSpan(0, length), Input);
+        }
+        catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
+        if (input == null || input.Action is not ("inspect" or "fence")) return Failure(http, 400, "invalidRequest");
+        var attempt = Attempt(http, input.ExpectedRevision,
+            input.Action == "inspect" ? AttemptPhase.Inspect : AttemptPhase.Fence);
+        if (attempt == null) return Failure(http, 400, "invalidRequest");
+        return await sessions.Check(http, call.Version, null, null,
+            new CounterWork(call.Operation, false, Admit, attempt)) ?? Failure(http, 503, "outcomeUnknown");
     }
 
     private static async Task<IResult> HandleRequestStatus(HttpContext http, CustomerFlow flow, SessionService sessions)
@@ -76,10 +135,8 @@ internal static partial class SessionEndpoints
         catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
 
         var edit = new LineEdit((string?)http.Request.RouteValues["requestId"], input.Revision, input.MedicineId, input.Units);
-        return await sessions.Check(http, call.Version, null, null,
-            new CounterWork(call.Operation, false, (w, id) =>
-                flow.EditLine(w, id, edit, http.RequestAborted)))
-            ?? Failure(http, 503, "unavailable");
+        return await WriteRequest(http, sessions, call, edit.ExpectedRevision,
+            (w, id) => flow.EditLine(w, id, edit, http.RequestAborted));
     }
 
     private static async Task<IResult> HandleCancelRequest(HttpContext http, CustomerFlow flow, SessionService sessions)
@@ -97,10 +154,8 @@ internal static partial class SessionEndpoints
         catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
 
         var cancel = new CancelInput((string?)http.Request.RouteValues["requestId"], input.Revision);
-        return await sessions.Check(http, call.Version, null, null,
-            new CounterWork(call.Operation, false, (w, id) =>
-                flow.Cancel(w, id, cancel, http.RequestAborted)))
-            ?? Failure(http, 503, "unavailable");
+        return await WriteRequest(http, sessions, call, cancel.ExpectedRevision,
+            (w, id) => flow.Cancel(w, id, cancel, http.RequestAborted));
     }
 
     private static async Task<IResult> HandleCustomer(HttpContext http, CustomerFlow flow, SessionService sessions)
@@ -163,12 +218,12 @@ internal static partial class SessionEndpoints
 
         if (decision != null)
         {
-            return await sessions.Check(http, call.Version, null, null,
-                new CounterWork(call.Operation, false, (w, id) =>
-                    flow.RecordProductDecision(w, id, decision, http.RequestAborted)))
-                ?? Failure(http, 503, "unavailable");
+            return await WriteRequest(http, sessions, call, decision.ExpectedRevision,
+                (w, id) => flow.RecordProductDecision(w, id, decision, http.RequestAborted));
         }
 
+        var rematch = recheck ? Attempt(http, answers!.Revision, AttemptPhase.Reserve) : null;
+        if (recheck && rematch == null) return Failure(http, 400, "invalidRequest");
         IResult? refusal;
         try
         {
@@ -179,7 +234,7 @@ internal static partial class SessionEndpoints
                     if (outcome.RetryAfter > 0)
                         http.Response.Headers.RetryAfter = outcome.RetryAfter.ToString(System.Globalization.CultureInfo.InvariantCulture);
                     return outcome;
-                }));
+                }, rematch));
         }
         catch
         {
@@ -188,7 +243,8 @@ internal static partial class SessionEndpoints
         }
         if (refusal != null) return refusal;
         return await sessions.Check(http, call.Version, null, null,
-            new CounterWork(call.Operation, false, (w, id) => flow.Match(w, id, answers!, http.RequestAborted)))
+            new CounterWork(call.Operation, false, (w, id) => flow.Match(w, id, answers!, http.RequestAborted),
+                rematch == null ? null : rematch with { Phase = AttemptPhase.Complete }))
             ?? Failure(http, 503, "unavailable");
     }
 
@@ -202,13 +258,15 @@ internal static partial class SessionEndpoints
                 "accessDenied" or "matchFailed" => 403,
                 "notFound" => 404,
                 "staleContext" or "staleRevision" or "terminalState" or "notReady"
-                    or "insufficientStock" or "ruleChanged" or "savePending" => 409,
+                    or "insufficientStock" or "ruleChanged" or "savePending" or "operationResolved" => 409,
                 "invalidInput" or "invalidQuantity" => 422,
                 "rateLimited" => 429,
                 _ => 503
             };
             return Failure(http, status, outcome.Reason);
         }
+        if (outcome.OperationVersion != null) http.Response.Headers["X-Operation-Version"] = outcome.OperationVersion;
+        if (outcome.CreatedRequestId != null) http.Response.Headers["X-Operation-Version"] = "0-draft";
         if (outcome.CreatedRequestId is { } id) return Results.Created("/api/v1/prescriptions/" + id, outcome.Body);
         return outcome.Body == null ? null : Results.Ok(outcome.Body);
     }

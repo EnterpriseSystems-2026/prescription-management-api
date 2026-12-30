@@ -130,7 +130,9 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                         if (workspace.Role != "counter" || current.Length != 1 || workspace.Stores.Length != 1)
                             return await Deny(SelectionResult.Invalid, row.StaffId);
                         row.LastSeen = now;
-                        var outcome = await work.Run(workspace, current[0].Id);
+                        var outcome = work.Attempt == null
+                            ? await work.Run(workspace, current[0].Id)
+                            : await RequestOperationStore.RunCounter(db, clock, work, workspace, current[0].Id);
                         if (work.Clearance)
                         {
                             // An unavailable audit sink must never resurrect the last customer.
