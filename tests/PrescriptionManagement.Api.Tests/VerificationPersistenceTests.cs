@@ -27,6 +27,13 @@ public sealed class VerificationPersistenceTests
         check.CommandText = Conflicts;
         long Count() => Convert.ToInt64(check.ExecuteScalar());
         string Lines() => JsonSerializer.Serialize(db.Set<RequestItem>().AsNoTracking().OrderBy(x => x.ItemId).ToArray());
+        // Rehearse before the first HTTP rematch consumes an operation generation.
+        // The rollback guard must never be disabled or reset for this test.
+        db.AddRange(new Medicine { MedicineId = "U65A", DisplayName = "Upgrade A", DobCheck = false },
+            new Medicine { MedicineId = "U65B", DisplayName = "Upgrade B", DobCheck = false },
+            new RequestItem { ItemId = "base65", RequestId = "R101", MedicineId = "U65A", Units = 1 });
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
         var before = Lines();
         var history = db.Database.GetAppliedMigrations().ToArray();
         migrator.Migrate(Previous);
@@ -37,24 +44,26 @@ public sealed class VerificationPersistenceTests
         // check to prove that a concurrent duplicate cannot cause a partial swap.
         db.Database.ExecuteSqlRaw("""
             INSERT INTO request_items(item_id, request_id, medicine_id, units)
-            VALUES ('legacy65','R61D','M102',1)
+            VALUES ('legacy65','R101','U65B',1)
             """);
         Assert.Equal(1, Count());
         var conflicting = Lines();
-        Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.Migrate()).Number);
+        Assert.Equal(1062, Assert.Throws<MySqlException>(() => migrator.Migrate("RequestOperationSlot")).Number);
         Assert.Equal(conflicting, Lines());
         Assert.Equal(history[..^2], db.Database.GetAppliedMigrations());
         // Remove only the synthetic row introduced by this test.
         Assert.Equal(1, db.Database.ExecuteSqlRaw("DELETE FROM request_items WHERE item_id='legacy65'"));
         Assert.Equal(0, Count());
-        db.Database.Migrate();
-        db.Database.Migrate();
+        migrator.Migrate("RequestOperationSlot");
+        migrator.Migrate("RequestOperationSlot");
         Assert.Equal(before, Lines());
         Assert.Equal(history, db.Database.GetAppliedMigrations());
         Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.ExecuteSqlRaw("""
             INSERT INTO request_items(item_id, request_id, medicine_id, units)
-            VALUES ('second65','R61D','M102',1)
+            VALUES ('second65','R101','U65B',1)
             """)).Number);
+        Assert.Equal(1, db.Database.ExecuteSqlRaw("DELETE FROM request_items WHERE item_id='base65'"));
+        Assert.Equal(2, db.Database.ExecuteSqlRaw("DELETE FROM medicines WHERE medicine_id IN ('U65A','U65B')"));
     }
 
     private static readonly DateTime At = new(2027, 1, 15, 9, 12, 43, DateTimeKind.Utc);

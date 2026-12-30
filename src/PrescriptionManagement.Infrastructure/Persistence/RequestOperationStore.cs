@@ -18,23 +18,79 @@ public enum OperationResult { Reserved, Pending, Committed, Aborted, Unknown, St
 public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider clock,
     Func<PrescriptionContext, CancellationToken, Task<OperationAuthority?>> lockAuthority)
 {
-    private enum Step { Reserve, Inspect, Commit, Fence }
+    // GrantSelectionStore already holds staff/session locks and owns the commit.
+    // Both phases independently revalidate the ticket, workspace and assignment.
+    internal static async Task<CounterOutcome> RunCounter(PrescriptionContext db, TimeProvider clock,
+        CounterWork work, Workspace workspace, string assignment)
+    {
+        var command = work.Attempt!;
+        var attempt = new RequestAttempt(command.RequestId, command.Id, command.Generation, command.Revision,
+            command.State, assignment);
+        var actor = new OperationAuthority(workspace.StaffId, assignment);
+        var store = new RequestOperationStore(db, clock, (_, _) => Task.FromResult<OperationAuthority?>(actor));
+        CounterOutcome? outcome = null;
+        async Task Apply(PrescriptionRequest _, CancellationToken token)
+        {
+            db.ExecutingOperation = command.Id.ToString("N");
+            try { outcome = await work.Run(workspace, assignment); }
+            finally { db.ExecutingOperation = null; }
+        }
+
+        var result = await store.RunLocked(attempt, command.Phase, Apply, actor, default,
+            () => outcome?.Success == false);
+        if (outcome != null) return outcome;
+        // The request is already locked and belongs to the current assignment.
+        // A completed confirmation may be read again without another reservation.
+        if (command.Phase == AttemptPhase.Reserve && work.RecoverCompleted != null &&
+            result is OperationResult.Stale or OperationResult.Committed &&
+            db.Set<PrescriptionRequest>().Local.Any(x => x.RequestId == command.RequestId && x.State == "completed"))
+            return await work.RecoverCompleted(workspace, assignment);
+        if (result == OperationResult.Reserved)
+        {
+            var admission = await work.Run(workspace, assignment);
+            if (!admission.Success)
+            {
+                // A throttled rematch cleared its encounter but will never reach phase two.
+                var stopped = await store.RunLocked(attempt, AttemptPhase.Fence, null, actor, default);
+                if (stopped != OperationResult.Aborted) throw new InvalidOperationException("Could not release reservation.");
+            }
+            return admission;
+        }
+        if (result == OperationResult.Denied && work.Clearance)
+        {
+            // Even an out-of-scope customer lookup consumes an attempt and clears prior authority.
+            var clearance = await work.Run(workspace, assignment);
+            if (!clearance.Success) return clearance;
+        }
+        if (command.Phase is AttemptPhase.Inspect or AttemptPhase.Fence &&
+            result is OperationResult.Committed or OperationResult.Aborted)
+            return new(new { operationStatus = result == OperationResult.Committed ? "committed" : "aborted" },
+                true, "operationReconciled");
+        return new(null, false, result switch
+        {
+            OperationResult.Pending => "savePending",
+            OperationResult.Unknown => "outcomeUnknown",
+            OperationResult.Denied => "notFound",
+            OperationResult.Stale => "staleRevision",
+            _ => "operationResolved"
+        });
+    }
 
     public Task<OperationResult> Reserve(RequestAttempt attempt, CancellationToken token = default) =>
-        Run(attempt, Step.Reserve, null, token);
+        Run(attempt, AttemptPhase.Reserve, null, token);
 
     public Task<OperationResult> Inspect(RequestAttempt attempt, CancellationToken token = default) =>
-        Run(attempt, Step.Inspect, null, token);
+        Run(attempt, AttemptPhase.Inspect, null, token);
 
     public Task<OperationResult> Complete(RequestAttempt attempt,
         Func<PrescriptionRequest, CancellationToken, Task> apply, CancellationToken token = default) =>
-        Run(attempt, Step.Commit, apply ?? throw new ArgumentNullException(nameof(apply)), token);
+        Run(attempt, AttemptPhase.Complete, apply ?? throw new ArgumentNullException(nameof(apply)), token);
 
     // Explicit reconciliation only. Never invoke from a timeout or a status read.
     public Task<OperationResult> Fence(RequestAttempt attempt, CancellationToken token = default) =>
-        Run(attempt, Step.Fence, null, token);
+        Run(attempt, AttemptPhase.Fence, null, token);
 
-    private async Task<OperationResult> Run(RequestAttempt attempt, Step step,
+    private async Task<OperationResult> Run(RequestAttempt attempt, AttemptPhase step,
         Func<PrescriptionRequest, CancellationToken, Task>? apply, CancellationToken token)
     {
         if (attempt.OperationId == Guid.Empty || attempt.Generation < 0 || attempt.Generation % 2 != 0 ||
@@ -48,6 +104,16 @@ public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider c
         if (actor == null || actor.AssignmentId != attempt.AssignmentId)
             return OperationResult.Denied;
 
+        var result = await RunLocked(attempt, step, apply, actor, token);
+        if (result is OperationResult.Reserved or OperationResult.Aborted or OperationResult.Committed)
+            await transaction.CommitAsync(token);
+        return result;
+    }
+
+    private async Task<OperationResult> RunLocked(RequestAttempt attempt, AttemptPhase step,
+        Func<PrescriptionRequest, CancellationToken, Task>? apply, OperationAuthority actor,
+        CancellationToken token, Func<bool>? rejected = null)
+    {
         PrescriptionRequest? request;
         try
         {
@@ -80,9 +146,9 @@ public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider c
             };
 
         var ownsPending = same && current == attempt.Generation + 1 && status.CurrentValue == "pending";
-        if (status.CurrentValue == "pending" && (!ownsPending || step is Step.Reserve or Step.Inspect))
+        if (status.CurrentValue == "pending" && (!ownsPending || step is AttemptPhase.Reserve or AttemptPhase.Inspect))
             return OperationResult.Pending;
-        if (step == Step.Inspect)
+        if (step == AttemptPhase.Inspect)
             return OperationResult.Unknown;
         if (request.Revision != attempt.Revision || request.State != attempt.State ||
             request.State is "refused" or "completed" or "cancelled")
@@ -92,20 +158,22 @@ public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider c
         // both paths stops the old reservation as well as a delayed completion.
         var available = current == attempt.Generation && !same;
         OperationResult result;
-        if (step == Step.Reserve && available)
+        if (step == AttemptPhase.Reserve && available)
         {
             status.CurrentValue = "pending";
             generation.CurrentValue = current + 1;
             result = OperationResult.Reserved;
         }
-        else if (step == Step.Commit && ownsPending)
+        else if (step == AttemptPhase.Complete && ownsPending)
         {
             await apply!(request, token);
-            status.CurrentValue = "committed";
+            // CustomerFlow updates the business state and revision through parameterised SQL.
+            if (rejected != null) await entry.ReloadAsync(token);
+            status.CurrentValue = rejected?.Invoke() == true ? "aborted" : "committed";
             generation.CurrentValue = attempt.Generation + 2;
-            result = OperationResult.Committed;
+            result = status.CurrentValue == "committed" ? OperationResult.Committed : OperationResult.Aborted;
         }
-        else if (step == Step.Fence && (ownsPending || available))
+        else if (step == AttemptPhase.Fence && (ownsPending || available))
         {
             status.CurrentValue = "aborted";
             generation.CurrentValue = attempt.Generation + 2;
@@ -114,7 +182,7 @@ public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider c
         else return OperationResult.Stale;
 
         operation.CurrentValue = id;
-        db.Add(new AuditEvent
+        var audit = db.Add(new AuditEvent
         {
             EventId = Guid.NewGuid().ToString("N"), AtUtc = clock.GetUtcNow().UtcDateTime,
             ActorStaffId = actor.StaffId, EffectiveRole = "counter", TargetRef = request.RequestId,
@@ -125,8 +193,7 @@ public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider c
             })
         });
         await db.SaveChangesAsync(token);
-        // A commit exception is indeterminate. Propagate it without replaying or fencing.
-        await transaction.CommitAsync(token);
+        audit.State = EntityState.Detached;
         return result;
     }
 }

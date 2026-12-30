@@ -521,6 +521,8 @@ namespace PrescriptionManagement.Infrastructure.Migrations
 
                     b.ToTable("request_items", null, t =>
                         {
+                            t.HasTrigger("freeze_supplied_item");
+
                             t.HasCheckConstraint("ck_item_snapshot", "(usable_after IS NULL AND medicine_name_snapshot IS NULL) OR (usable_after IS NOT NULL AND usable_after >= 0 AND medicine_name_snapshot IS NOT NULL AND CHAR_LENGTH(TRIM(medicine_name_snapshot)) > 0)");
 
                             t.HasCheckConstraint("ck_item_units", "units > 0");
@@ -907,6 +909,36 @@ namespace PrescriptionManagement.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("PrescriptionManagement.Domain.StockMovement", b =>
+                {
+                    b.Property<string>("ItemId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("item_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<string>("BatchId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)")
+                        .HasColumnName("batch_id")
+                        .UseCollation("utf8mb4_0900_bin");
+
+                    b.Property<int>("Units")
+                        .HasColumnType("int")
+                        .HasColumnName("units");
+
+                    b.HasKey("ItemId", "BatchId")
+                        .HasName("pk_stock_movements");
+
+                    b.HasIndex("BatchId")
+                        .HasDatabaseName("ix_stock_movements_batch_id");
+
+                    b.ToTable("stock_movements", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_movement_units", "units > 0");
+                        });
+                });
+
             modelBuilder.Entity("PrescriptionManagement.Domain.Store", b =>
                 {
                     b.Property<string>("StoreId")
@@ -1197,6 +1229,23 @@ namespace PrescriptionManagement.Infrastructure.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_stock_batches_stores");
+                });
+
+            modelBuilder.Entity("PrescriptionManagement.Domain.StockMovement", b =>
+                {
+                    b.HasOne("PrescriptionManagement.Domain.StockBatch", null)
+                        .WithMany()
+                        .HasForeignKey("BatchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movements_stock_batches");
+
+                    b.HasOne("PrescriptionManagement.Domain.RequestItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_stock_movements_request_items");
                 });
 
             modelBuilder.Entity("PrescriptionManagement.Domain.Verification", b =>

@@ -9,6 +9,22 @@ public sealed class StockPolicyTests
     private static readonly DateTime Midnight = new(2027, 1, 16, 5, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly Today = new(2027, 1, 15);
 
+    [Fact]
+    public void AllocationIsAllOrNothingAndBreaksExpiryTiesByBatchId()
+    {
+        StockBatch Lot(string id, int days) => new()
+        {
+            BatchId = id, StoreId = "A", MedicineId = "M101", LotCode = id,
+            ExpiresOn = Today.AddDays(days), OnHand = 2
+        };
+        var lots = new[] { Lot("Z", 0), Lot("A", 1), Lot("B", 0), Lot("X", -1) };
+        var plan = StockPolicy.Allocate("line", 3, Today, lots)!;
+        Assert.Equal(new[] { ("B", 2), ("Z", 1) }, plan.Select(x => (x.BatchId, x.Units)));
+        Assert.Null(StockPolicy.Allocate("line", 7, Today, lots));
+        Assert.Throws<ArgumentOutOfRangeException>(() => StockPolicy.Allocate("line", 0, Today, lots));
+        Assert.All(lots, x => Assert.Equal(2, x.OnHand));
+    }
+
     private sealed class Reader(StoreStock? stock) : IStockReader
     {
         public Task<StoreStock?> ReadAsync(string storeId, string medicineId)

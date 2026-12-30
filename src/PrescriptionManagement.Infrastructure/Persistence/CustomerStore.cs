@@ -32,10 +32,12 @@ internal sealed class CustomerStore(PrescriptionContext db) : ICustomerStore
                 : db.Set<PrescriptionRequest>().FromSql($"SELECT * FROM prescription_requests WHERE request_id = {id} FOR UPDATE");
             var request = (await query.AsNoTracking().ToListAsync(token)).SingleOrDefault();
             if (request == null) return new(null, false, false);
-            var status = await db.Database.SqlQuery<string?>(
-                $"SELECT operation_status AS Value FROM prescription_requests WHERE request_id = {id}")
+            var slot = await db.Set<PrescriptionRequest>().AsNoTracking().Where(x => x.RequestId == id)
+                .Select(x => new { Generation = EF.Property<long>(x, "OperationGeneration"),
+                    Id = EF.Property<string?>(x, "OperationId"), Status = EF.Property<string?>(x, "OperationStatus") })
                 .SingleOrDefaultAsync(token);
-            return new(request, false, status == "pending");
+            if (slot == null) return new(null, false, false);
+            return new(request, false, slot.Status == "pending" && db.ExecutingOperation != slot.Id, slot.Generation);
         }
         catch (MySqlException ex) when (ex.Number is 3572 or 1205)
         {
