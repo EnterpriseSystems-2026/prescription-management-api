@@ -1,6 +1,7 @@
 namespace PrescriptionManagement.Application.Customers;
 
-public sealed record RequestLockResult(PrescriptionRequest? Request, bool LockedBusy, bool OperationPending);
+public sealed record RequestLockResult(PrescriptionRequest? Request, bool LockedBusy, bool OperationPending,
+    long Generation = 0);
 
 public interface ICustomerStore
 {

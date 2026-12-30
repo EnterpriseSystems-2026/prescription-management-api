@@ -27,8 +27,16 @@ Migration #7 (`20261229222223_RequestOperationSlot`) adds `operation_generation`
 
 A raw status read alone still cannot prove rollback. Recovery now relies on `RequestOperationStore.Inspect` and explicit `Fence` so a delayed writer cannot cross the recovery boundary even if it had not yet reserved the slot. Do not invoke `Fence` automatically from a timeout or status read; require explicit reconciliation.
 
+## HTTP recovery verification · 30 December 2026
+
+The [Counter recovery contract](../../README.md#kan-63-and-kan-65--recovering-an-interrupted-write) now requires the operation ID and original version on existing-request writes. The session transaction rechecks authority for reservation and completion. The rollback rehearsal runs before the first HTTP recheck because a used generation correctly prevents downgrade.
+
+[VerificationHttpRoundTrip](../../tests/PrescriptionManagement.Api.Tests/VerificationApiTests.cs) rejected a missing token, an admission delayed beyond a fence and a different ID using the stale version. An audit outage left the reservation pending with no product event. Status, replay and cancellation were blocked until explicit fencing. A fresh pass committed once. Inspection and fencing after commit both preserved that result. Lost-response recovery was exercised by querying the saved result from another HTTP call, without a transport fault.
+
+KAN-69 review at `819d483` covered request and batch locks, receipt replay, pending-operation refusal, frozen line values and audit rollback. The ordered supply tests passed unchanged after the recovery fix. Locked restore, Release build with warnings as errors and EF drift check passed. All 30 fast tests and 18 ordered integration tests on each of two disposable MySQL 8.4.13 instances passed (48 distinct tests). TLS VerifyCA on ports 34721 and 34722. No temporary source changes. Both instances, accounts and schemas removed. See the [reproduction commands](../../README.md#disposable-persistence-and-http-checks).
+
 ## Handoff limits
 
 Use the existing staff-first session and grant transaction. Acquire the request lock before customer and catalogue locks. The returned row is untracked so a stale EF instance cannot conceal the winner. Recheck authority, revision, state, active identity and current rule before any transition. Commit line, binding, outcome and audit together. The encounter foreign key validates ownership. Only a passing customerMatch may authorise a binding. The service must enforce that distinction and reject revision overflow.
 
-The test transitions are storage probes. The product-specific no-op, rematch and attempt accounting, complete authority checks, cancellation, lost HTTP responses and recovery contract remain unrun. No claim of end-to-end ID01–22 acceptance is made. An intervening DOB flag change that reverses between reads remains undetectable.
+The slot holds only the latest outcome. Unknown older attempts require escalation. Frontend integration and independent ID01–22 acceptance remain separate. An intervening DOB flag change that reverses between reads remains undetectable.

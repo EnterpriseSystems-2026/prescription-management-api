@@ -164,7 +164,7 @@ public sealed class CustomerApiTests
             return client.SendAsync(message);
         }
         Task<HttpResponseMessage> Recheck(string request, int expectedRevision = 1, string name = "Alex Example") =>
-            client.PostAsJsonAsync(open + "/" + request + "/verifications",
+            client.PostOperation(open + "/" + request + "/verifications",
                 new { type = "customerMatch", expectedRevision, name, birthDate = "2000-01-15" });
         async Task<string> Created(HttpResponseMessage response)
         {
