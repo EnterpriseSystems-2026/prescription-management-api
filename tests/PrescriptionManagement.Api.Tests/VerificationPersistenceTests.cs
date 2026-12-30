@@ -41,14 +41,14 @@ public sealed class VerificationPersistenceTests
             """);
         Assert.Equal(1, Count());
         var conflicting = Lines();
-        Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.Migrate()).Number);
+        Assert.Equal(1062, Assert.Throws<MySqlException>(() => migrator.Migrate("RequestOperationSlot")).Number);
         Assert.Equal(conflicting, Lines());
         Assert.Equal(history[..^2], db.Database.GetAppliedMigrations());
         // Remove only the synthetic row introduced by this test.
         Assert.Equal(1, db.Database.ExecuteSqlRaw("DELETE FROM request_items WHERE item_id='legacy65'"));
         Assert.Equal(0, Count());
-        db.Database.Migrate();
-        db.Database.Migrate();
+        migrator.Migrate("RequestOperationSlot");
+        migrator.Migrate("RequestOperationSlot");
         Assert.Equal(before, Lines());
         Assert.Equal(history, db.Database.GetAppliedMigrations());
         Assert.Equal(1062, Assert.Throws<MySqlException>(() => db.Database.ExecuteSqlRaw("""

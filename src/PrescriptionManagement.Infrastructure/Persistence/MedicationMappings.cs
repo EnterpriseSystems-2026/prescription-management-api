@@ -36,7 +36,7 @@ public sealed partial class PrescriptionContext
         item.ToTable("request_items", t =>
         {
             t.HasCheckConstraint("ck_item_units", "units > 0");
-            // KAN-69 will enforce completion state and freeze both fields in the supply transaction.
+            t.HasTrigger("freeze_supplied_item");
             t.HasCheckConstraint("ck_item_snapshot",
                 "(usable_after IS NULL AND medicine_name_snapshot IS NULL) OR " +
                 "(usable_after IS NOT NULL AND usable_after >= 0 AND medicine_name_snapshot IS NOT NULL " +

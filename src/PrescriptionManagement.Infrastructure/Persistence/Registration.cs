@@ -10,6 +10,7 @@ public static class Registration
     public static void AddPrescriptionStorage(this IServiceCollection services, Func<IServiceProvider, string?> connection)
     {
         services.AddScoped<ICustomerStore, CustomerStore>();
+        services.AddScoped<ISupplyStore, SupplyStore>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IGrantSelection, GrantSelectionStore>();
         services.AddScoped<IStockReader, EfStockReader>();

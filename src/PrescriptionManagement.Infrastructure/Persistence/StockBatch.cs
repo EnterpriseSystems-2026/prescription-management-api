@@ -19,5 +19,12 @@ public sealed partial class PrescriptionContext
         batch.HasOne<Medicine>().WithMany().HasForeignKey(x => x.MedicineId);
         batch.HasIndex(x => new { x.StoreId, x.MedicineId, x.LotCode }).IsUnique();
         batch.HasIndex(x => new { x.StoreId, x.MedicineId, x.ExpiresOn, x.BatchId });
+
+        var movement = model.Entity<StockMovement>();
+        movement.ToTable("stock_movements", t => t.HasCheckConstraint("ck_movement_units", "units > 0"));
+        movement.HasKey(x => new { x.ItemId, x.BatchId });
+        movement.HasOne<RequestItem>().WithMany().HasForeignKey(x => x.ItemId);
+        movement.HasOne<StockBatch>().WithMany().HasForeignKey(x => x.BatchId);
+        movement.HasIndex(x => x.BatchId);
     }
 }
