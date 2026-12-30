@@ -11,7 +11,8 @@ public sealed record LineEdit(string? RequestId, int? ExpectedRevision, string? 
 public sealed record ProductDecision(string? RequestId, int? ExpectedRevision, string? Outcome);
 public sealed record CancelInput(string? RequestId, int? ExpectedRevision);
 
-public sealed class CustomerFlow(ICustomerStore db, IStockReader stock, TimeProvider clock, CustomerWindow window)
+public sealed partial class CustomerFlow(ICustomerStore db, IStockReader stock, TimeProvider clock, CustomerWindow window,
+    ISupplyStore supply)
 {
     private long generation;
 
@@ -334,7 +335,8 @@ public sealed class CustomerFlow(ICustomerStore db, IStockReader stock, TimeProv
         if (locked.LockedBusy || locked.OperationPending) return Reject("savePending");
         var request = locked.Request;
         if (request == null || request.OpenedBy != assignment) return Reject("notFound");
-        if (request.State == "completed") return Reject("notReady");
+        if (request.State == "completed")
+            return await Confirm(workspace, assignment, request.RequestId, request.Revision, token, recoveryOnly: true, envelope: true);
 
         var productOutcome = request.State is "ready" or "refused"
             ? await db.ProductOutcome(request.RequestId, request.Revision, token)

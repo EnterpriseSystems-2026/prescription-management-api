@@ -19,7 +19,7 @@ internal static partial class SessionEndpoints
         [property: JsonPropertyName("medicineId")] string? MedicineId, [property: JsonPropertyName("units")] int? Units);
     private sealed record ReconcileRequest([property: JsonPropertyName("expectedRevision")] int ExpectedRevision,
         [property: JsonPropertyName("action")] string Action);
-    private sealed record CancelRequest([property: JsonPropertyName("expectedRevision")] int? Revision);
+    private sealed record RevisionRequest([property: JsonPropertyName("expectedRevision")] int? Revision);
 
     private static void MapCustomerRoutes(WebApplication app)
     {
@@ -42,9 +42,12 @@ internal static partial class SessionEndpoints
         app.MapPost("/api/v1/prescriptions/{requestId}/reconcile", HandleReconcile)
             .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
             .WithName("reconcileRequest").Accepts<ReconcileRequest>("application/json");
+        app.MapPost("/api/v1/prescriptions/{requestId}/confirm", HandleConfirm)
+            .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
+            .WithName("confirmRequest").Accepts<RevisionRequest>("application/json").Produces<Receipt>();
         app.MapPost("/api/v1/prescriptions/{requestId}/cancel", HandleCancelRequest)
             .WithMetadata(new CustomerRoute(Operation.ManagePrescription))
-            .WithName("cancelRequest").Accepts<CancelRequest>("application/json");
+            .WithName("cancelRequest").Accepts<RevisionRequest>("application/json");
     }
 
     private static async Task<(byte[]? Buffer, int Length)> ReadJsonBody(HttpContext http)
@@ -77,12 +80,13 @@ internal static partial class SessionEndpoints
         Task.FromResult(new CounterOutcome(null, true, "operationReserved"));
 
     private static async Task<IResult> WriteRequest(HttpContext http, SessionService sessions,
-        CustomerCall call, int? revision, Func<Workspace, string, Task<CounterOutcome>> write)
+        CustomerCall call, int? revision, Func<Workspace, string, Task<CounterOutcome>> write,
+        Func<Workspace, string, Task<CounterOutcome>>? recoverCompleted = null)
     {
         var attempt = Attempt(http, revision, AttemptPhase.Reserve);
         if (attempt == null) return Failure(http, 400, "invalidRequest");
         var refusal = await sessions.Check(http, call.Version, null, null,
-            new CounterWork(call.Operation, false, Admit, attempt));
+            new CounterWork(call.Operation, false, Admit, attempt, recoverCompleted));
         if (refusal != null) return refusal;
         return await sessions.Check(http, call.Version, null, null,
             new CounterWork(call.Operation, false, write, attempt with { Phase = AttemptPhase.Complete }))
@@ -139,21 +143,35 @@ internal static partial class SessionEndpoints
             (w, id) => flow.EditLine(w, id, edit, http.RequestAborted));
     }
 
-    private static async Task<IResult> HandleCancelRequest(HttpContext http, CustomerFlow flow, SessionService sessions)
+    private static Task<IResult> HandleConfirm(HttpContext http, CustomerFlow flow, SessionService sessions) =>
+        HandleRevision(http, flow, sessions, confirm: true);
+
+    private static Task<IResult> HandleCancelRequest(HttpContext http, CustomerFlow flow, SessionService sessions) =>
+        HandleRevision(http, flow, sessions, confirm: false);
+
+    private static async Task<IResult> HandleRevision(HttpContext http, CustomerFlow flow, SessionService sessions, bool confirm)
     {
         var call = http.Features.Get<CustomerCall>();
         if (call == null) return Failure(http, 403, "accessDenied");
-        CancelRequest? input;
+        RevisionRequest? input;
         try
         {
             var (bytes, length) = await ReadJsonBody(http);
             if (bytes == null) return Failure(http, 400, "invalidRequest");
-            input = JsonSerializer.Deserialize<CancelRequest>(bytes.AsSpan(0, length), Input);
+            input = JsonSerializer.Deserialize<RevisionRequest>(bytes.AsSpan(0, length), Input);
             if (input == null) return Failure(http, 400, "invalidRequest");
         }
         catch (JsonException) { return Failure(http, 400, "invalidRequest"); }
 
-        var cancel = new CancelInput((string?)http.Request.RouteValues["requestId"], input.Revision);
+        var requestId = (string)http.Request.RouteValues["requestId"]!;
+        if (confirm)
+        {
+            if (input.Revision is not > 0) return Failure(http, 422, "invalidInput");
+            return await WriteRequest(http, sessions, call, input.Revision,
+                (w, id) => flow.Confirm(w, id, requestId, input.Revision.Value, http.RequestAborted),
+                (w, id) => flow.Confirm(w, id, requestId, input.Revision.Value, http.RequestAborted, recoveryOnly: true));
+        }
+        var cancel = new CancelInput(requestId, input.Revision);
         return await WriteRequest(http, sessions, call, cancel.ExpectedRevision,
             (w, id) => flow.Cancel(w, id, cancel, http.RequestAborted));
     }

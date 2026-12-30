@@ -10,10 +10,12 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
     // Use the same scoped transaction as GrantSelectionStore. Staff, session and
     // current grants are locked first. Never open an independent stock transaction.
     public async Task<SupplyResult> Supply(Workspace workspace, string assignment, string requestId,
-        int revision, CancellationToken token)
+        int revision, CancellationToken token, bool recoveryOnly = false)
     {
         if (db.Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != IsolationLevel.ReadCommitted ||
-            db.ChangeTracker.Entries().Any(e => e.Entity is PrescriptionRequest or RequestItem or StockBatch))
+            db.ChangeTracker.Entries().Any(e => e.Entity is RequestItem or StockBatch ||
+                e.Entity is PrescriptionRequest r && (r.RequestId != requestId ||
+                    (!recoveryOnly && db.ExecutingOperation == null))))
             throw new InvalidOperationException("Supply requires a fresh READ COMMITTED transaction.");
         if (workspace.Role != "counter" || workspace.Stores.Length != 1)
             return new(SupplyStatus.Denied);
@@ -24,9 +26,12 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
             """).ToListAsync(token)).SingleOrDefault();
         if (request == null || request.OpenedBy != assignment)
             return new(SupplyStatus.Denied);
-        if (db.Entry(request).Property<string?>("OperationStatus").CurrentValue == "pending")
+        if (db.Entry(request).Property<string?>("OperationStatus").CurrentValue == "pending" &&
+            (db.ExecutingOperation == null || db.Entry(request).Property<string?>("OperationId").CurrentValue != db.ExecutingOperation))
             return new(SupplyStatus.Pending);
         if (request.Revision != revision) return new(SupplyStatus.Stale);
+        if (request.State != "completed" && (recoveryOnly || request.State != "ready"))
+            return new(SupplyStatus.NotReady);
 
         var item = (await db.Set<RequestItem>().FromSql($"""
             SELECT * FROM request_items WHERE request_id = {requestId} FOR UPDATE
@@ -46,9 +51,8 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
             if (allocated.Any(x => x.StoreId != store || x.MedicineId != item.MedicineId) ||
                 allocated.Sum(x => (long)x.Units) != item.Units)
                 return new(SupplyStatus.Inconsistent);
-            return new(SupplyStatus.Recovered, Receipt(completion, item, store));
+            return new(SupplyStatus.Recovered, Receipt(request, completion, item, store));
         }
-        if (request.State != "ready") return new(SupplyStatus.Denied);
         if (completion != null || item.UsableAfter != null || item.MedicineNameSnapshot != null ||
             await db.Set<StockMovement>().AnyAsync(x => x.ItemId == item.ItemId, token))
             return new(SupplyStatus.Inconsistent);
@@ -61,8 +65,13 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
             !await customers.HasMatch(slot.VerificationId, requestId, revision, assignment))
             return new(SupplyStatus.Denied);
         var medicine = await customers.MedicineAtLock(item.MedicineId, token);
-        var outcome = await customers.ProductOutcome(requestId, revision, token);
-        if (medicine == null || (medicine.DobCheck ? outcome != "pass" : outcome != null))
+        if (medicine == null) return new(SupplyStatus.Denied);
+        var decisions = await db.Set<Verification>().AsNoTracking()
+            .Where(x => x.RequestId == requestId && x.Revision == revision && x.CheckType == "productDob")
+            .Select(x => new { x.CheckedBy, x.Outcome }).Take(2).ToListAsync(token);
+        if (!medicine.DobCheck && decisions.Count != 0) return new(SupplyStatus.RuleChanged);
+        if (medicine.DobCheck && (decisions.Count != 1 || decisions[0].CheckedBy != assignment ||
+            decisions[0].Outcome != "pass"))
             return new(SupplyStatus.Denied);
 
         var lots = await db.Set<StockBatch>().FromSql($"""
@@ -96,7 +105,7 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
             ConfirmedBy = assignment, CompletedAt = now
         };
         db.Add(completion);
-        db.Add(new AuditEvent
+        var supplyEvent = db.Add(new AuditEvent
         {
             EventId = Guid.NewGuid().ToString("N"), AtUtc = now, ActorStaffId = workspace.StaffId,
             EffectiveRole = workspace.Role, Action = "supply", Outcome = "success", Reason = "completed",
@@ -104,7 +113,8 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
             ScopeSnapshot = System.Text.Json.JsonSerializer.Serialize(new { store, assignment, revision })
         });
         await db.SaveChangesAsync(token);
-        return new(SupplyStatus.Completed, Receipt(completion, item, store));
+        supplyEvent.State = EntityState.Detached;
+        return new(SupplyStatus.Completed, Receipt(request, completion, item, store));
     }
 
     private Task<bool> Active(Workspace workspace, string assignment, string store, CancellationToken token)
@@ -121,7 +131,7 @@ public sealed class SupplyStore(PrescriptionContext db, TimeProvider clock) : IS
                 select grant.AssignmentId).AnyAsync(token);
     }
 
-    private static SupplyReceipt Receipt(Completion completion, RequestItem item, string store) =>
+    private static SupplyReceipt Receipt(PrescriptionRequest request, Completion completion, RequestItem item, string store) =>
         new(completion.RequestId, completion.ReceiptRef, completion.CompletedAt, store, item.MedicineId,
-            item.MedicineNameSnapshot!, item.Units, item.UsableAfter!.Value);
+            item.MedicineNameSnapshot!, item.Units, item.UsableAfter!.Value, request.CustomerId, request.Revision);
 }

@@ -7,12 +7,14 @@ public sealed record StockLot(string BatchId, string LotCode, DateOnly ExpiresOn
 
 public sealed record StockAvailability(DateOnly BusinessDate, int PhysicalUnits, int UsableUnits)
 {
-    public bool LowStock => UsableUnits < 10;
+    public bool LowStock => StockPolicy.IsLow(UsableUnits);
     public string State => UsableUnits > 0 ? "available" : PhysicalUnits > 0 ? "expiredOnly" : "outOfStock";
 }
 
 public static class StockPolicy
 {
+    public static bool IsLow(int usableUnits) => usableUnits < 10;
+
     // All batches belong to the same locked store and medicine. Plan the whole
     // line before touching a balance. Expiry day itself is eligible.
     public static IReadOnlyList<StockMovement>? Allocate(string itemId, int units, DateOnly date,

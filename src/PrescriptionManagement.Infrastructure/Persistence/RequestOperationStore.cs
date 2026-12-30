@@ -39,6 +39,12 @@ public sealed class RequestOperationStore(PrescriptionContext db, TimeProvider c
         var result = await store.RunLocked(attempt, command.Phase, Apply, actor, default,
             () => outcome?.Success == false);
         if (outcome != null) return outcome;
+        // The request is already locked and belongs to the current assignment.
+        // A completed confirmation may be read again without another reservation.
+        if (command.Phase == AttemptPhase.Reserve && work.RecoverCompleted != null &&
+            result is OperationResult.Stale or OperationResult.Committed &&
+            db.Set<PrescriptionRequest>().Local.Any(x => x.RequestId == command.RequestId && x.State == "completed"))
+            return await work.RecoverCompleted(workspace, assignment);
         if (result == OperationResult.Reserved)
         {
             var admission = await work.Run(workspace, assignment);

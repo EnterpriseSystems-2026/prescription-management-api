@@ -17,7 +17,7 @@ using static PrescriptionManagement.Api.Tests.SessionPersistenceTests;
 
 namespace PrescriptionManagement.Api.Tests;
 
-public sealed class VerificationApiTests
+public sealed partial class VerificationApiTests
 {
     private sealed class Clock : TimeProvider
     {
@@ -37,8 +37,10 @@ public sealed class VerificationApiTests
         }
     }
 
-    private sealed class NullStore : ICustomerStore
+    private sealed class NullStore : ICustomerStore, ISupplyStore
     {
+        public Task<SupplyResult> Supply(Workspace workspace, string assignment, string requestId, int revision,
+            CancellationToken token, bool recoveryOnly = false) => throw new InvalidOperationException();
         public ValueTask<SessionEncounter?> Encounter(string sessionId) => throw new InvalidOperationException();
         public void Add(SessionEncounter slot) => throw new InvalidOperationException();
         public void Add(PrescriptionRequest request) => throw new InvalidOperationException();
@@ -67,7 +69,7 @@ public sealed class VerificationApiTests
     public async Task VerificationFlowValidatesInputsBeforeDatabaseAccess()
     {
         var clock = new Clock();
-        var flow = new CustomerFlow(new NullStore(), new NullStock(), clock, new CustomerWindow(clock));
+        var flow = new CustomerFlow(new NullStore(), new NullStock(), clock, new CustomerWindow(clock), new NullStore());
         var ws = new Workspace("S1", "ST1", 2, "counter", ["A"]);
 
         Assert.Equal("invalidRequest", (await flow.EditLine(ws, "A1", new("bad id", 1, "M101", 1))).Reason);
@@ -85,7 +87,9 @@ public sealed class VerificationApiTests
     }
 
     [DisposableMySqlFact]
-    public async Task VerificationHttpRoundTrip()
+    public Task VerificationHttpRoundTrip() => RunHttpRoundTrip(false);
+
+    private static async Task RunHttpRoundTrip(bool confirmation)
     {
         await using var seed = Open("m");
         await using var runtime = Open("r");
@@ -172,6 +176,14 @@ public sealed class VerificationApiTests
             c.SendOperation(HttpMethod.Patch, url, payload);
 
         using var counter = await SignIn("counter", "K51counter");
+        if (confirmation)
+        {
+            await CheckConfirmation(seed, counter, OpenDraft, SignIn, probe, clock);
+            (await counter.PostAsync(session + "/logout", null)).EnsureSuccessStatusCode();
+            Assert.False(await seed.Set<StaffSession>().AnyAsync(x => x.RevokedAt == null));
+            Assert.False(await seed.Set<SessionEncounter>().AnyAsync(x => x.RequestId != null));
+            return;
+        }
 
         // ID01 + ID19: First select flagged M101 -> rev 2 pendingId / productDob, identical repeat is no-op.
         var req1 = await OpenDraft(counter);
