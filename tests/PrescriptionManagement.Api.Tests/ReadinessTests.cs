@@ -37,7 +37,38 @@ public sealed class ReadinessTests : IClassFixture<WebApplicationFactory<Program
 
         var paths = document.RootElement.GetProperty("paths");
         Assert.True(paths.GetProperty("/health/ready").GetProperty("get").GetProperty("responses").TryGetProperty("200", out _));
-        Assert.True(paths.GetProperty("/api/v1/session").TryGetProperty("post", out _));
+
+        (string Path, string Method)[] expectedOperations =
+        [
+            ("/api/v1/session/csrf", "get"),
+            ("/api/v1/session", "post"),
+            ("/api/v1/session", "get"),
+            ("/api/v1/session/workspace", "put"),
+            ("/api/v1/session/logout", "post"),
+            ("/api/v1/customers/{customerId}", "get"),
+            ("/api/v1/customers/{customerId}/medication-history", "get"),
+            ("/api/v1/stores/{storeId}/availability", "get"),
+            ("/api/v1/stores/{storeId}/inventory", "get"),
+            ("/api/v1/prescriptions", "post"),
+            ("/api/v1/prescriptions/{requestId}", "get"),
+            ("/api/v1/prescriptions/{requestId}", "patch"),
+            ("/api/v1/prescriptions/{requestId}/verifications", "post"),
+            ("/api/v1/prescriptions/{requestId}/reconcile", "post"),
+            ("/api/v1/prescriptions/{requestId}/confirm", "post"),
+            ("/api/v1/prescriptions/{requestId}/cancel", "post"),
+            ("/api/v1/reports/prescriptions", "get"),
+            ("/api/v1/audit-events", "get")
+        ];
+
+        foreach (var (path, method) in expectedOperations)
+        {
+            Assert.True(paths.TryGetProperty(path, out var item), $"Missing OpenAPI path {path}.");
+            Assert.True(item.TryGetProperty(method, out _), $"Missing OpenAPI operation {method.ToUpperInvariant()} {path}.");
+        }
+
+        var logoutResponses = paths.GetProperty("/api/v1/session/logout").GetProperty("post").GetProperty("responses");
+        Assert.True(logoutResponses.TryGetProperty("204", out _), "Logout OpenAPI metadata must declare 204 No Content.");
+        Assert.False(logoutResponses.TryGetProperty("200", out _), "Logout OpenAPI metadata must not declare 200 OK.");
     }
 
     [Theory]
