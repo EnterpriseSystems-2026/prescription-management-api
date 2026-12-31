@@ -1,5 +1,5 @@
 using System.Text.Json;
-using PrescriptionManagement.Domain.Stock;
+using PrescriptionManagement.Application.Stock;
 
 namespace PrescriptionManagement.Application.Customers;
 
@@ -29,10 +29,9 @@ public sealed partial class CustomerFlow
                 _ => "unavailable"
             });
 
-        var low = StockPolicy.IsLow(saved.UsableAfter);
+        var warning = StockWarning.Text(saved.StoreId, saved.MedicineId, saved.UsableAfter);
         var line = new ReceiptLine(saved.MedicineId, saved.Units, checked(saved.UsableAfter + saved.Units),
-            saved.UsableAfter, low, low ? FormattableString.Invariant(
-                $"Store {saved.StoreId} · {saved.MedicineId} · {saved.UsableAfter} usable units remaining") : null);
+            saved.UsableAfter, warning != null, warning);
         var receipt = new Receipt(saved.ReceiptRef, requestId, saved.Revision, saved.CustomerId, saved.StoreId,
             saved.CompletedAt, [line]);
         object body = envelope ? new

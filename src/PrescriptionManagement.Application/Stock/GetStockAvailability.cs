@@ -13,11 +13,9 @@ public sealed class GetStockAvailability(IStockReader reader)
         var totals = StockPolicy.Calculate(stock.TimeZone, utc, stock.Lots);
         if (totals == null) return new StockResult.Unavailable();
 
-        var warning = totals.LowStock
-            ? $"Store {storeId}, medicine {item.MedicineId}: {totals.UsableUnits} usable units remaining."
-            : null;
+        var warning = StockWarning.Text(storeId, item.MedicineId, totals.UsableUnits);
         var summary = new StockSummary(storeId, item.MedicineId, item.DisplayName, totals.BusinessDate,
-            item.DobCheck, totals.UsableUnits, totals.State, totals.LowStock, warning);
+            item.DobCheck, totals.UsableUnits, totals.State, warning != null, warning);
         var batches = stock.Lots.Select(lot => new BatchView(lot.BatchId, lot.LotCode, lot.ExpiresOn,
             lot.OnHand, lot.UsableOn(totals.BusinessDate))).ToArray();
         return new StockResult.Success(new InventoryView(summary, totals.PhysicalUnits, batches));
