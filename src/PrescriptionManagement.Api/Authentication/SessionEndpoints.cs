@@ -72,7 +72,7 @@ internal static partial class SessionEndpoints
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
         group.MapPost("", Login).WithName("login").Accepts<Credentials>("application/json");
         group.MapGet("", (HttpContext http, SessionService service) => service.Read(http)).WithName("getSession");
-        group.MapPost("/logout", (HttpContext http, SessionService service) => service.Logout(http)).WithName("logout");
+        group.MapPost("/logout", (HttpContext http, SessionService service) => service.Logout(http)).WithName("logout").Produces(204);
         group.MapPut("/workspace", ChooseWorkspace).WithName("chooseWorkspace").Accepts<Choice>("application/json");
     }
 
