@@ -58,7 +58,8 @@ public sealed class SessionManager(ISessionStore store, TimeProvider clock, Sess
         session.ExpiresAt <= now || session.LastSeen.AddMinutes(limits.IdleMinutes) <= now;
 
     public async Task<SessionDecision> Check(string? current, string reference, int? version, string[]? choice,
-        Operation? operation, Func<Task<AccessTarget>>? resolve, string? medicineId, CounterWork? work)
+        Operation? operation, Func<Task<AccessTarget>>? resolve, string? medicineId, CounterWork? work,
+        Func<Task<AuditPage>>? audit = null)
     {
         var row = await Find(current);
         if (row == null || row.RevokedAt != null) return new(SelectionResult.Inactive);
@@ -74,7 +75,7 @@ public sealed class SessionManager(ISessionStore store, TimeProvider clock, Sess
         var key = new SelectionKey(row.StaffId, row.SessionId, row.TicketDigest, version ?? row.ContextVersion);
         store.Detach(row);
         var access = new SessionAccess(stamp!, limits.IdleMinutes, work?.Operation ?? operation, resolve)
-        { Work = work, MedicineId = medicineId };
+        { Work = work, Audit = audit, MedicineId = medicineId };
         var result = await selections.Apply(key, reference, choice, ticket == null ? null : Digest(ticket), access);
         return new(result, access, result == SelectionResult.Changed ? ticket : null);
     }
