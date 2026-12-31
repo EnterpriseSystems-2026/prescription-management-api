@@ -49,6 +49,8 @@ public sealed class SessionAccess(string stamp, int idleMinutes, Operation? oper
     public AuthorisedScope? Scope { get; set; }
     public object? View { get; set; }
     public CounterWork? Work { get; init; }
+    public Func<Task<AuditPage>>? Audit { get; init; }
+    public AuditPage? Page { get; set; }
     public string? MedicineId { get; init; }
     public StockResult? Stock { get; set; }
     public CounterOutcome? Response { get; set; }
