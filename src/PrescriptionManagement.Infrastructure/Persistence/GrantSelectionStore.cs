@@ -37,10 +37,10 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
 
             var auditAction = access?.Work?.Operation == Operation.MedicationHistory
                 ? "HistoryRead" : access?.Operation?.ToString();
-            async Task<SelectionResult> Deny(SelectionResult result, string? actor)
+            async Task<SelectionResult> Deny(SelectionResult result, string? actor, string? scope = null)
             {
                 if (!await audit.Write(reference, auditAction ?? "workspace",
-                    "denied", result.ToString(), actor, actor == null ? null : row?.SelectedRole))
+                    "denied", result.ToString(), actor, actor == null ? null : row?.SelectedRole, scope))
                     return SelectionResult.AuditUnavailable;
                 await transaction.CommitAsync();
                 return result;
@@ -124,7 +124,8 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                     var workspace = new Workspace(row.SessionId, row.StaffId, row.ContextVersion,
                         row.SelectedRole, current.Where(x => x.StoreId != null).Select(x => x.StoreId!).ToArray());
                     // Reject a forbidden role before looking up any target resource.
-                    if (!workspace.Allows(operation)) return await Deny(SelectionResult.Invalid, row.StaffId);
+                    if (!workspace.Allows(operation))
+                        return await Deny(SelectionResult.Invalid, row.StaffId, JsonSerializer.Serialize(current));
                     if (access.Work is { } work)
                     {
                         if (workspace.Role != "counter" || current.Length != 1 || workspace.Stores.Length != 1)
@@ -159,6 +160,18 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                     access.Scope = new AuthorisedScope(workspace, scope);
                     action = operation.ToString();
                     row.LastSeen = now;
+                    if (access.Audit is { } review)
+                    {
+                        if (operation != Operation.Audit || row.GrantId == null || current.Single().Id != row.GrantId)
+                            return await Deny(SelectionResult.Invalid, row.StaffId);
+                        var page = await review();
+                        if (!await audit.Write(reference, "auditReview", "success", "read", row.StaffId,
+                            row.SelectedRole, JsonSerializer.Serialize(previous)))
+                            return SelectionResult.AuditUnavailable;
+                        await transaction.CommitAsync();
+                        access.Page = page;
+                        return SelectionResult.Current;
+                    }
                     if (access.MedicineId is { } medicineId)
                     {
                         // Keep the session and grant locks until the result has been audited.

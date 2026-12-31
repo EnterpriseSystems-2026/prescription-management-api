@@ -55,13 +55,16 @@ internal static partial class SessionEndpoints
             o.Cookie.HttpOnly = true;
             o.Cookie.SameSite = SameSiteMode.Strict;
         });
-        services.AddPrescriptionStorage(sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Pms"));
+        services.AddPrescriptionStorage(sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Pms"),
+            sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderPassword"]);
+        services.AddScoped<ReviewAudit>();
     }
 
     public static void MapStaffSessions(this WebApplication app)
     {
         MapCustomerRoutes(app);
         app.MapStockRoutes();
+        MapAudit(app);
         var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
@@ -159,6 +162,17 @@ internal static partial class SessionEndpoints
                         return;
                     }
                     policy = policy with { MedicineId = medicine[0] };
+                }
+                if (metadata?.GetMetadata<AuditRoute>() != null)
+                {
+                    var query = ParseAudit(http);
+                    if (query == null)
+                    {
+                        await Failure(http, 400, "invalidRequest").ExecuteAsync(http);
+                        return;
+                    }
+                    policy = policy with { Audit = () => http.RequestServices.GetRequiredService<ReviewAudit>()
+                        .Execute(query, http.RequestAborted) };
                 }
                 var denied = await http.RequestServices.GetRequiredService<SessionService>().Check(http, version, null, policy);
                 if (denied != null)
