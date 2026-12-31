@@ -214,6 +214,22 @@ public sealed partial class VerificationApiTests
         Assert.Single(entries, x => x.GetProperty("reference").GetString() == item.ItemId);
         using (var manager = await login("manager", "K51manager"))
         {
+            // US07: the split-batch receipt, later sale and replayed HTTP confirmation each count once.
+            var report = await manager.GetFromJsonAsync<JsonElement>("/api/v1/reports/prescriptions" +
+                "?from=2027-01-15&to=2027-01-15&customerId=C001&medicineId=M101");
+            Assert.Equal(3, report.GetProperty("totalPrescriptions").GetInt32());
+            Assert.Equal(7, report.GetProperty("totalUnits").GetInt32());
+            var rows = report.GetProperty("rows").EnumerateArray().ToArray();
+            Assert.Equal(3, rows.Length);
+            var split = db.Set<Completion>().AsNoTracking().Single(x => x.RequestId == "split69");
+            Assert.Equal(2, db.Set<StockMovement>().Count(x => x.ItemId == "split69"));
+            Assert.Equal(5, Assert.Single(rows, x => x.GetProperty("receiptRef").GetString() == split.ReceiptRef)
+                .GetProperty("units").GetInt32());
+            var live = Assert.Single(rows, x => x.GetProperty("receiptRef").GetString() ==
+                receipt.GetProperty("receiptRef").GetString());
+            Assert.Equal(1, live.GetProperty("units").GetInt32());
+            Assert.Equal("A", live.GetProperty("storeId").GetString());
+            Assert.Equal(receipt.GetProperty("completedAt").GetDateTime(), live.GetProperty("completedAt").GetDateTime());
             await Error(await manager.PostOperation(confirm, revision, operation, version), 403, "accessDenied");
             (await manager.PostAsync(session + "/logout", null)).EnsureSuccessStatusCode();
         }
