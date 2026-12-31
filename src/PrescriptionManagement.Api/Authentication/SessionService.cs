@@ -32,7 +32,7 @@ public sealed class SessionService(SessionManager sessions)
         CounterWork? work = null)
     {
         var decision = await sessions.Check(http.Request.Cookies[Cookie], http.TraceIdentifier, version, choice,
-            policy?.Operation, policy == null ? null : () => policy.Resolve(http), policy?.MedicineId, work, policy?.Audit);
+            policy?.Operation, policy == null ? null : () => policy.Resolve(http), policy?.MedicineId, work, policy?.Audit, policy?.Report);
         if (decision.ClearTicket) http.Response.Cookies.Delete(Cookie, Options);
         if (decision.Access is not { } access) return Failure(http, 401, "unauthenticated");
         switch (decision.Result)
@@ -45,6 +45,7 @@ public sealed class SessionService(SessionManager sessions)
                     ? Failure(http, 503, "unavailable") : CounterResponse(http, access.Response);
                 if (policy == null) return Results.Ok(access.View);
                 if (access.Scope == null) return Failure(http, 403, "accessDenied");
+                if (access.ReportPage != null) http.Features.Set(access.ReportPage);
                 if (access.Page != null) http.Features.Set(access.Page);
                 if (access.MedicineId != null)
                 {

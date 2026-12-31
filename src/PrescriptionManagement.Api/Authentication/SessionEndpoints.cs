@@ -58,6 +58,7 @@ internal static partial class SessionEndpoints
         services.AddPrescriptionStorage(sp => sp.GetRequiredService<IConfiguration>().GetConnectionString("Pms"),
             sp => sp.GetRequiredService<IConfiguration>()["Audit:ReaderPassword"]);
         services.AddScoped<ReviewAudit>();
+        services.AddScoped<PrescriptionReport>();
     }
 
     public static void MapStaffSessions(this WebApplication app)
@@ -65,6 +66,7 @@ internal static partial class SessionEndpoints
         MapCustomerRoutes(app);
         app.MapStockRoutes();
         MapAudit(app);
+        MapReport(app);
         var group = app.MapGroup("/api/v1/session").WithTags("Staff sessions").WithMetadata(new SessionRoute());
         group.MapGet("/csrf", (HttpContext http, IAntiforgery csrf) =>
             Results.Ok(new { token = csrf.GetAndStoreTokens(http).RequestToken })).WithName("getCsrf");
@@ -173,6 +175,18 @@ internal static partial class SessionEndpoints
                     }
                     policy = policy with { Audit = () => http.RequestServices.GetRequiredService<ReviewAudit>()
                         .Execute(query, http.RequestAborted) };
+                }
+                if (metadata?.GetMetadata<ReportRoute>() != null)
+                {
+                    var query = ParseReport(request.Query);
+                    if (query == null || query.Filters.From > query.Filters.To)
+                    {
+                        var error = query == null ? Failure(http, 400, "invalidRequest") : Failure(http, 422, "invalidInput");
+                        await error.ExecuteAsync(http);
+                        return;
+                    }
+                    policy = policy with { Report = workspace => http.RequestServices
+                        .GetRequiredService<PrescriptionReport>().Execute(workspace, query, http.RequestAborted) };
                 }
                 var denied = await http.RequestServices.GetRequiredService<SessionService>().Check(http, version, null, policy);
                 if (denied != null)

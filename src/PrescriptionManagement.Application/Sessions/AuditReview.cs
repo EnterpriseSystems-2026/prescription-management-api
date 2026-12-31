@@ -49,7 +49,7 @@ public sealed class ReviewAudit(IAuditReader reader)
 
     private static string Code(string value) => Identifier.IsValid(value) ? value : "redacted";
 
-    // Legacy string arrays can contain grant IDs. Only stock reads used store arrays.
+    // Legacy string arrays can contain grant IDs. Stock and report reads use store arrays.
     private static string[] Stores(AuditEvent e)
     {
         if (e.ScopeSnapshot == null) return [];
@@ -65,7 +65,7 @@ public sealed class ReviewAudit(IAuditReader reader)
         foreach (var item in root.EnumerateArray())
         {
             var value = item.ValueKind == JsonValueKind.Object && item.TryGetProperty("StoreId", out var store)
-                ? store : item.ValueKind == JsonValueKind.String && e.Action is "Availability" or "Inventory"
+                ? store : item.ValueKind == JsonValueKind.String && e.Action is "Availability" or "Inventory" or "PrescriptionReport"
                     ? item : default;
             if (value.ValueKind == JsonValueKind.String && Identifier.IsValid(value.GetString()))
                 stores.Add(value.GetString()!);
