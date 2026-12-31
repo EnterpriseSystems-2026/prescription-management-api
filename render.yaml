@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: prescription-management-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health/ready
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_URLS
+        value: http://+:8080
+      - key: AllowedHosts
+        value: "*"
+      - key: ForwardedHeaders__Enabled
+        value: "true"
+      - key: Sessions__Origin
+        sync: false
+      - key: ConnectionStrings__Pms
+        sync: false
+      - key: Audit__ReaderPassword
+        sync: false
