@@ -470,6 +470,11 @@
         "resolved": "13.0.3",
         "contentHash": "HrC5BXdl00IP9zeV+0Z848QWPAoCr9P3bDEZguI+gkLcBKAOxix/tLEAAHC+UvDNPv4a2d18lOReHMOagPa+zQ=="
       },
+      "Swashbuckle.AspNetCore.SwaggerUI": {
+        "type": "Transitive",
+        "resolved": "11.0.1",
+        "contentHash": "Mu0j015xm7W/Axz6J6bXrh+/qEiyUGQUIGrWWvivv732yO1LtnmyV3zRwWB1dOFvlrU/CWUZqIYe1+hIcsCacg=="
+      },
       "System.Configuration.ConfigurationManager": {
         "type": "Transitive",
         "resolved": "10.0.8",
@@ -552,7 +557,8 @@
         "dependencies": {
           "Microsoft.AspNetCore.OpenApi": "[10.0.16, )",
           "PrescriptionManagement.Application": "[1.0.0, )",
-          "PrescriptionManagement.Infrastructure": "[1.0.0, )"
+          "PrescriptionManagement.Infrastructure": "[1.0.0, )",
+          "Swashbuckle.AspNetCore.SwaggerUI": "[11.0.1, )"
         }
       },
       "prescriptionmanagement.application": {
