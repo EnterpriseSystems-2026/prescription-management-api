@@ -1,0 +1,12 @@
+.git/
+.github/
+.agents/
+docs/
+scripts/
+tests/
+tools/
+**/bin/
+**/obj/
+**/*.user
+*.md
+global.json
