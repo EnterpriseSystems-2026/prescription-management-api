@@ -1,8 +1,20 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using PrescriptionManagement.Api.Authentication;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddStaffSessions();
 builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
+
+if (builder.Configuration.GetValue<bool>("ForwardedHeaders:Enabled"))
+{
+    builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    {
+        options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        options.ForwardLimit = 1;
+        options.KnownIPNetworks.Clear();
+        options.KnownProxies.Clear();
+    });
+}
 
 builder.Services.AddProblemDetails(options =>
 {
@@ -15,6 +27,11 @@ builder.Services.AddProblemDetails(options =>
 builder.Services.AddOpenApi();
 
 var app = builder.Build();
+
+if (app.Configuration.GetValue<bool>("ForwardedHeaders:Enabled"))
+{
+    app.UseForwardedHeaders();
+}
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
