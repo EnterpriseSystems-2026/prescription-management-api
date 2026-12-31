@@ -14,6 +14,7 @@ The .NET 10 backend supports staff sessions, workspace selection, customer verif
 | Infrastructure | Application, Domain | Persistence and implementations of application interfaces |
 | Api | Application, Infrastructure | HTTP endpoints, middleware and dependency registration |
 | Api.Tests | Api | Regression tests for the host and existing behaviour |
+| Fixtures | Infrastructure | Local disposable test data tool, excluded from the API host |
 
 Api is the startup project. Infrastructure owns the EF context, migrations and MySQL adapters. Application coordinates customer matching, verified history reads, sessions and stock through interfaces. Domain owns the entities, grant selection rules, workspace scope and stock calculations.
 
@@ -81,6 +82,20 @@ Use HTTPS. The direct development Origin defaults to https://localhost:7100. Set
 The second migration adds staff_accounts. Store a unique issuer-qualified identity reference matching staff, Identity-normalised username, ASP.NET Core Identity password hash, random security stamp and enabled flag. Grant runtime SELECT only on this table. Rotate the stamp and revoke existing sessions whenever credentials or enablement change. No registration or reset API is included. Never copy test credentials to development.
 
 The Sessions settings IdleMinutes, AbsoluteMinutes, Failures and AttemptsPerMinute default to 15, 480, 5 and 30. Throttling uses local memory and the connection address. The deployment needs shared counters, trusted proxy configuration and protected shared Data Protection keys before scaling out.
+
+## Local synthetic profiles
+
+Use the separate [KAN-94 loader and provisioning guide](docs/testing/KAN-94-verification.md) for a fresh disposable MySQL 8.4 database per worker. It requires the canonical v1 files, a dedicated loopback instance and independently provisioned credentials. Keep these databases separate from the ordered regression schemas below. After locked restore and Release build, run from the repository root in the provisioned worker process.
+
+```powershell
+$tool = 'tools/PrescriptionManagement.Fixtures/bin/Release/net10.0/PrescriptionManagement.Fixtures.dll'
+dotnet $tool create counter 2027-01-15T09:12:43Z $Data
+dotnet $tool verify
+# After the worker has finished and disconnected
+dotnet $tool retire
+```
+
+Select exactly one of `counter`, `access`, `reporting` or `lookup`. Use 17 January for reporting. To reset, retire the owned database and provision a fresh name and identity. No in-place reset, hosted target support or HTTP reset route.
 
 ## Disposable persistence and HTTP checks
 
