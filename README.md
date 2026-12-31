@@ -7,7 +7,7 @@ The .NET 10 backend implements all 18 `/api/v1` operations across staff sessions
 
 | Component | Live URL / Target | Hosting & Security |
 | --- | --- | --- |
-| **Live API (.NET 10)** | https://prescription-management-api.onrender.com (`/health/ready`) | Render Free (Docker via [Dockerfile](Dockerfile) + [render.yaml](render.yaml), auto-deploys from `main`, `ForwardedHeaders__Enabled=true`) |
+| **Live API (.NET 10)** | https://prescription-management-api.onrender.com (`/health/ready`, `/swagger`, `/openapi/v1.json`) | Render Free (Docker via [Dockerfile](Dockerfile) + [render.yaml](render.yaml), auto-deploys from `main`, `ForwardedHeaders__Enabled=true`, `Swagger__Enabled=true`) |
 | **Cloud Database** | Aiven for MySQL 8.4.13 (`pms_demo`, `eu-west` London) | Real MySQL 8.4 with TLS `VerifyCA` (`/etc/secrets/aiven-ca.pem`), 8 EF Core migrations (21 tables + `freeze_supplied_item` trigger), least-privilege `pms_r` runtime + `pms_r_audit` column-level reader |
 | **Playwright API Suite** | [EnterpriseSystems-2026/prescription-management-e2e](https://github.com/EnterpriseSystems-2026/prescription-management-e2e) | GitHub Actions CI (42/42 API tests on disposable MySQL 8.4) + verified live against Render + Aiven |
 | **Database Fixtures & CI** | [EnterpriseSystems-2026/prescription-management-db](https://github.com/EnterpriseSystems-2026/prescription-management-db) | GitHub Actions CI (21 tables + trigger + 10 reconciliation SQL queries + `_audit` grant check) |
