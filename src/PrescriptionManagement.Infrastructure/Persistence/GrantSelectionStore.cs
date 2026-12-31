@@ -155,6 +155,22 @@ public sealed class GrantSelectionStore(PrescriptionContext db, TimeProvider clo
                         access.Response = outcome;
                         return SelectionResult.Current;
                     }
+                    if (access.Report is { } report)
+                    {
+                        if (operation != Operation.PrescriptionReport)
+                            return await Deny(SelectionResult.Invalid, row.StaffId);
+                        var page = await report(workspace);
+                        if (page == null) return await Deny(SelectionResult.Invalid, row.StaffId);
+                        row.LastSeen = now;
+                        var stores = page.Filters.StoreIds;
+                        if (!await audit.Write(reference, "PrescriptionReport", "success", "read",
+                            row.StaffId, row.SelectedRole, JsonSerializer.Serialize(stores)))
+                            return SelectionResult.AuditUnavailable;
+                        await transaction.CommitAsync();
+                        access.Scope = new AuthorisedScope(workspace, stores);
+                        access.ReportPage = page;
+                        return SelectionResult.Current;
+                    }
                     var scope = workspace.Scope(operation, await access.Resolve!());
                     if (scope == null) return await Deny(SelectionResult.Invalid, row.StaffId);
                     access.Scope = new AuthorisedScope(workspace, scope);

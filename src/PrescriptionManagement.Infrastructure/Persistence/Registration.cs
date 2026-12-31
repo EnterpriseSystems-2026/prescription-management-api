@@ -14,6 +14,7 @@ public static class Registration
         services.AddScoped<ISupplyStore, SupplyStore>();
         services.AddScoped<ISessionStore, SessionStore>();
         services.AddScoped<IGrantSelection, GrantSelectionStore>();
+        services.AddScoped<IReportReader, EfReportReader>();
         services.AddScoped<IStockReader, EfStockReader>();
         services.AddScoped<IAuditReader>(sp => new EfAuditReader(sp.GetRequiredService<PrescriptionContext>(),
             () => auditPassword(sp)));
