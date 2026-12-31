@@ -48,11 +48,14 @@ cleanup() {
       remaining_dbs="$(admin_sql "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name LIKE 'pmsit${RUN_ID}%';" 2>/dev/null || echo "err")"
       remaining_users="$(admin_sql "SELECT COUNT(*) FROM mysql.user WHERE user LIKE 'pmsit${RUN_ID}%';" 2>/dev/null || echo "err")"
       echo "Cleanup verification: remaining_dbs=${remaining_dbs}, remaining_users=${remaining_users}"
+      [[ "$remaining_dbs" == 0 && "$remaining_users" == 0 ]] || exit_code=1
+    else
+      exit_code=1
     fi
   fi
 
   unset PMS_TEST_DB PMS_TEST_PORT PMS_TEST_UUID PMS_TEST_CA PMS_TEST_MIGRATOR PMS_TEST_RUNTIME PMS_TEST_READER
-  docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
+  docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || exit_code=1
   rm -rf "${TMP_DIR}"
   exit "${exit_code}"
 }
@@ -112,7 +115,17 @@ echo "MySQL 8.4 ready (version: $(admin_sql "SELECT VERSION();"))."
 run_filter() {
   local filter="$1"
   echo "  -> Running ${filter}"
-  dotnet test -c Release --no-build --filter "FullyQualifiedName~${filter}" --logger "console;verbosity=minimal"
+  dotnet test -c Release --no-build --filter "FullyQualifiedName~${filter}" --logger "console;verbosity=minimal" \
+    --results-directory "$TMP_DIR" --logger "trx;LogFileName=$SUFFIX-$filter.trx"
+  # VSTest can exit successfully for skipped or unmatched filters.
+  python3 - "$TMP_DIR/$SUFFIX-$filter.trx" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+counts = ET.parse(sys.argv[1]).find(".//{*}Counters")
+if counts is None or counts.get("total") != "1" or counts.get("passed") != "1":
+    sys.exit("Expected exactly one passing disposable test")
+PY
 }
 
 for SUFFIX in a b; do
