@@ -1,7 +1,20 @@
 # prescription-management-api
 COMP70047 Enterprise Systems | Prescription Management System prototype | ASP.NET Core Web API
 
-The .NET 10 backend supports staff sessions, workspace selection, customer verification, medication history and read-only stock lookups. See [KAN-55](#kan-55--store-stock-reads) for the stock routes and role boundaries.
+The .NET 10 backend implements all 18 `/api/v1` operations across staff sessions, workspace authorisation, customer verification, medication history, stock availability/warnings, product ID verification, atomic supply confirmation/reconciliation, prescription reporting, and protected audit review.
+
+## Live Cloud Hosting (Free Demo Target)
+
+| Component | Live URL / Target | Hosting & Security |
+| --- | --- | --- |
+| **Live API (.NET 10)** | https://prescription-management-api.onrender.com (`/health/ready`) | Render Free (Docker via [Dockerfile](Dockerfile) + [render.yaml](render.yaml), auto-deploys from `main`, `ForwardedHeaders__Enabled=true`) |
+| **Cloud Database** | Aiven for MySQL 8.4.13 (`pms_demo`, `eu-west` London) | Real MySQL 8.4 with TLS `VerifyCA` (`/etc/secrets/aiven-ca.pem`), 8 EF Core migrations (21 tables + `freeze_supplied_item` trigger), least-privilege `pms_r` runtime + `pms_r_audit` column-level reader |
+| **Playwright API Suite** | [EnterpriseSystems-2026/prescription-management-e2e](https://github.com/EnterpriseSystems-2026/prescription-management-e2e) | GitHub Actions CI (42/42 API tests on disposable MySQL 8.4) + verified live against Render + Aiven |
+| **Database Fixtures & CI** | [EnterpriseSystems-2026/prescription-management-db](https://github.com/EnterpriseSystems-2026/prescription-management-db) | GitHub Actions CI (21 tables + trigger + 10 reconciliation SQL queries + `_audit` grant check) |
+| **Design & OpenAPI 3.1** | [EnterpriseSystems-2026/prescription-management-docs](https://github.com/EnterpriseSystems-2026/prescription-management-docs) | OpenAPI 3.1 contract, testing strategy, CI evidence, and architecture diagrams |
+| **Staff Web App (Next Step)** | [EnterpriseSystems-2026/prescription-management-web](https://github.com/EnterpriseSystems-2026/prescription-management-web) (`KAN-88`, pending) | Planned on Cloudflare Workers Free (`wrangler.jsonc` + `worker.ts` reverse-proxying `/api/v1/*` to Render so `__Host-pms` cookies stay same-origin HTTPS) |
+
+> **Next step for Web (`KAN-88`):** Build the Next.js staff UI in `prescription-management-web`, deploy via Cloudflare Workers Free pointing `API_BASE_URL` to `https://prescription-management-api.onrender.com` (forwarding `x-operation-id`, `x-operation-version`, and `x-audit-cursor` in `worker.ts`), update `Sessions__Origin` in Render to the Cloudflare Workers HTTPS origin, and enable `web-chromium` Playwright browser checks. Azure hosting (`KAN-91`/`KAN-94`) remains deferred until Azure subscription access is available.
 
 ## Solution structure
 
