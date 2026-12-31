@@ -117,6 +117,10 @@ public sealed class SessionApiTests
         async Task Check(HttpResponseMessage response, int status, string code)
         {
             Assert.Equal(status, (int)response.StatusCode);
+            if (status == 401)
+                Assert.Equal("Session realm=\"staff\"", Assert.Single(response.Headers.WwwAuthenticate).ToString());
+            else
+                Assert.Empty(response.Headers.WwwAuthenticate);
             Assert.True(response.Headers.CacheControl?.NoStore);
             var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal(code, problem.GetProperty("code").GetString());

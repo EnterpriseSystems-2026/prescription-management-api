@@ -231,8 +231,12 @@ internal static partial class SessionEndpoints
         [JsonPropertyName("password")] public string? Password { get; set; }
     }
 
-    internal static IResult Failure(HttpContext http, int status, string code) =>
-        Results.Json(new
+    internal static IResult Failure(HttpContext http, int status, string code)
+    {
+        if (status == StatusCodes.Status401Unauthorized)
+            http.Response.Headers.WWWAuthenticate = "Session realm=\"staff\"";
+
+        return Results.Json(new
         {
             type = "urn:drugs4u:problem:" + code,
             title = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
@@ -240,4 +244,5 @@ internal static partial class SessionEndpoints
             code,
             correlationId = http.TraceIdentifier
         }, statusCode: status, contentType: "application/problem+json");
+    }
 }
