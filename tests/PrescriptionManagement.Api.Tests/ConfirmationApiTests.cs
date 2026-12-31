@@ -52,6 +52,28 @@ public sealed partial class VerificationApiTests
         var movements = db.Set<StockMovement>().Count();
         Assert.Equal((10, 24), (Usable("A"), Usable("B")));
 
+        // US06: reconcile fresh batch reads independently of the API's stock policy.
+        static void Warning(JsonElement value, string? expected)
+        {
+            Assert.Equal(expected != null, value.GetProperty("lowStock").GetBoolean());
+            Assert.Equal(expected, value.GetProperty("warningText").GetString());
+        }
+
+        async Task Availability(string store, string medicine, int physical, int usable, string? warning)
+        {
+            var lots = await db.Set<StockBatch>().AsNoTracking()
+                .Where(x => x.StoreId == store && x.MedicineId == medicine).ToArrayAsync();
+            Assert.Equal(physical, lots.Sum(x => x.OnHand));
+            Assert.Equal(usable, lots.Where(x => x.ExpiresOn >= day).Sum(x => x.OnHand));
+            var live = await counter.GetFromJsonAsync<JsonElement>(
+                $"/api/v1/stores/{store}/availability?medicineId={medicine}");
+            Assert.Equal(store, live.GetProperty("storeId").GetString());
+            Assert.Equal(medicine, live.GetProperty("medicineId").GetString());
+            Assert.Equal(usable, live.GetProperty("usableUnits").GetInt32());
+            Warning(live, warning);
+        }
+
+        await Availability("A", "M101", 15, 10, null);
         var draft = root + await open(counter);
         foreach (var units in new[] { 0, -1, 1.5, 11 })
         {
@@ -146,6 +168,44 @@ public sealed partial class VerificationApiTests
         Assert.Equal((9, 24, initial + 1, movements + 1), (Usable("A"), Usable("B"),
             db.Set<Completion>().Count(), db.Set<StockMovement>().Count()));
         Assert.Equal(1, db.Set<AuditEvent>().Count(x => x.Action == "supply" && x.TargetRef == request));
+        const string nine = "Store A · M101 · 9 usable units remaining";
+        Warning(line, nine);
+        await Availability("A", "M101", 14, 9, nine);
+        var supplied = db.Set<RequestItem>().AsNoTracking().Where(x => x.RequestId == request);
+        var snapshot = await supplied.SingleAsync();
+        Assert.Equal(9, snapshot.UsableAfter);
+        var deduction = await db.Set<StockMovement>().SingleAsync(x => x.ItemId == snapshot.ItemId);
+        Assert.Equal(("A2", 1), (deduction.BatchId, deduction.Units));
+        db.ChangeTracker.Clear();
+
+        // Only the disposable fixture writer replenishes stock. Never change a supplied batch.
+        var extra = new StockBatch
+        {
+            BatchId = "A77", LotCode = "A77", StoreId = "A", MedicineId = "M101",
+            ExpiresOn = day, OnHand = 1
+        };
+        db.Add(extra);
+        await db.SaveChangesAsync();
+        try
+        {
+            await Availability("A", "M101", 15, 10, null);
+            using var replay = await counter.PostOperation(confirm, revision, operation, version);
+            replay.EnsureSuccessStatusCode();
+            Assert.Equal(receipt.GetRawText(), await replay.Content.ReadAsStringAsync());
+            Assert.Equal(9, (await supplied.SingleAsync()).UsableAfter);
+            Assert.Equal((10, 24, initial + 1, movements + 1), (Usable("A"), Usable("B"),
+                db.Set<Completion>().Count(), db.Set<StockMovement>().Count()));
+            extra.OnHand = 2;
+            await db.SaveChangesAsync();
+            await Availability("A", "M101", 16, 11, null);
+        }
+        finally
+        {
+            db.Remove(extra);
+            await db.SaveChangesAsync();
+            db.ChangeTracker.Clear();
+        }
+        await Availability("A", "M101", 14, 9, nine);
         using var history = new HttpRequestMessage(HttpMethod.Get, "/api/v1/customers/C001/medication-history");
         history.Headers.Add("X-Request-Id", await open(counter));
         var entries = (await (await counter.SendAsync(history)).Content.ReadFromJsonAsync<JsonElement>())
@@ -165,7 +225,13 @@ public sealed partial class VerificationApiTests
         var b = await Select(other, "M103");
         var race = await Task.WhenAll(counter.PostOperation(a + "/confirm", revision),
             other.PostOperation(b + "/confirm", revision));
-        Assert.Single(race, x => x.StatusCode == HttpStatusCode.OK);
+        var winner = Assert.Single(race, x => x.StatusCode == HttpStatusCode.OK);
+        var last = await winner.Content.ReadFromJsonAsync<JsonElement>();
+        var lastLine = Assert.Single(last.GetProperty("lines").EnumerateArray());
+        Assert.Equal(0, lastLine.GetProperty("usableAfter").GetInt32());
+        const string zero = "Store A · M103 · 0 usable units remaining";
+        Warning(lastLine, zero);
+        await Availability("A", "M103", 0, 0, zero);
         await Error(Assert.Single(race, x => x.StatusCode == HttpStatusCode.Conflict), 409, "insufficientStock");
         Assert.Equal(0, db.Set<StockBatch>().Single(x => x.BatchId == "last67").OnHand);
         Assert.Equal(initial + 2, db.Set<Completion>().Count());
@@ -182,5 +248,7 @@ public sealed partial class VerificationApiTests
         await Error(await counter.GetAsync(resource), 404, "notFound");
         await Error(await counter.PostOperation(confirm, revision, operation, version), 404, "notFound");
         Assert.Equal(24, Usable("B"));
+        await Availability("B", "M101", 24, 24, null);
+        Assert.Equal(9, (await supplied.SingleAsync()).UsableAfter);
     }
 }

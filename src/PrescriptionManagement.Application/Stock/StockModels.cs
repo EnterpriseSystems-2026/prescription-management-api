@@ -1,4 +1,13 @@
+using PrescriptionManagement.Domain.Stock;
+
 namespace PrescriptionManagement.Application.Stock;
+
+internal static class StockWarning
+{
+    public static string? Text(string storeId, string medicineId, int usableUnits) =>
+        StockPolicy.IsLow(usableUnits) ? FormattableString.Invariant(
+            $"Store {storeId} · {medicineId} · {usableUnits} usable units remaining") : null;
+}
 
 public sealed record StockSummary(string StoreId, string MedicineId, string MedicineName,
     DateOnly BusinessDate, bool DobCheck, int UsableUnits, string Availability, bool LowStock, string? WarningText);
