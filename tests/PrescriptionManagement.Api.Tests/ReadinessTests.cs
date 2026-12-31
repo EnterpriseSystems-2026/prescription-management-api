@@ -73,6 +73,7 @@ public sealed class ReadinessTests : IClassFixture<WebApplicationFactory<Program
 
     [Theory]
     [InlineData("GET", "/openapi/v1.json", 404)]
+    [InlineData("GET", "/swagger/index.html", 404)]
     [InlineData("GET", "/missing", 404)]
     [InlineData("POST", "/health/ready", 405)]
     public async Task UnsupportedRequestsReturnProblemDetailsAsync(string method, string path, int status)
@@ -87,6 +88,17 @@ public sealed class ReadinessTests : IClassFixture<WebApplicationFactory<Program
         using var body = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
         Assert.Equal(status, body.RootElement.GetProperty("status").GetInt32());
         Assert.False(string.IsNullOrWhiteSpace(body.RootElement.GetProperty("correlationId").GetString()));
+    }
+
+    [Fact]
+    public async Task DevelopmentExposesSwaggerUiAsync()
+    {
+        using var client = CreateClient("Development");
+        using var response = await client.GetAsync("/swagger/index.html");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("swagger-ui", html, StringComparison.OrdinalIgnoreCase);
     }
 
     private HttpClient CreateClient(string environment) =>

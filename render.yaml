@@ -14,6 +14,8 @@ services:
         value: "*"
       - key: ForwardedHeaders__Enabled
         value: "true"
+      - key: Swagger__Enabled
+        value: "true"
       - key: Sessions__Origin
         sync: false
       - key: ConnectionStrings__Pms

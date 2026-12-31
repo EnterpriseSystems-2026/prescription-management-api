@@ -38,9 +38,14 @@ app.UseStatusCodePages();
 app.Use(SessionEndpoints.Guard);
 app.MapStaffSessions();
 
-if (app.Environment.IsDevelopment())
+if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Swagger:Enabled"))
 {
     app.MapOpenApi();
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/openapi/v1.json", "Drugs 4U Prescription Management API v1");
+        options.RoutePrefix = "swagger";
+    });
 }
 
 // Host readiness only. No persistence or staff session is required to start this baseline.
