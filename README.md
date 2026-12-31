@@ -93,7 +93,7 @@ dotnet tool run dotnet-ef migrations script -p src/PrescriptionManagement.Infras
 dotnet test -c Release --no-build
 ```
 
-Nineteen integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
+Twenty integration tests skip without a disposable target. Run each filter separately, in order, on each fresh schema. Use a trusted local provisioning process outside the test host. Never pass the server administrator credential to the tests. Do not use pms_dev.
 
 1. Generate a random 16-character lowercase hex run ID. Create empty utf8mb4 MySQL 8.4 schemas named `pmsit<run>a` and `pmsit<run>b` on 127.0.0.1 port 3306 or set PMS_TEST_PORT to the dedicated disposable loopback port. Require TLS and use separate temporary accounts named after each schema with suffix m for migration and r for runtime. Verify server UUID and a random account ownership marker before provisioning and cleanup.
 2. For the current schema supply process-only PMS_TEST_DB, PMS_TEST_UUID, PMS_TEST_CA (trusted CA file), PMS_TEST_MIGRATOR and PMS_TEST_RUNTIME (temporary passwords). Give m CRUD, CREATE, ALTER, INDEX, REFERENCES and TRIGGER on that schema. Only a needs temporary DROP for the empty rollback test. A rehearses all eight migrations and rollback. Both schemas finish this step on migration seven for the populated upgrade checks. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~ApplyToEmptySchemaTwice`. Revoke DROP immediately.
@@ -112,7 +112,8 @@ Nineteen integration tests skip without a disposable target. Run each filter sep
 15. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~SupplyUpgrade` before changing runtime grants. Expect all eight migrations, no movements and unchanged fixture counts and stock.
 16. Keep the previous runtime rights and add SELECT and INSERT on stock_movements, INSERT on completions, UPDATE(on_hand) on stock_batches and UPDATE(usable_after,medicine_name_snapshot) on request_items. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~AtomicSupplyRoundTrip`. Expect three new completions, four movements, unchanged B/M101, zero live sessions and no bound encounters.
 17. Keep the step 16 grants. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~ConfirmationHttpRoundTrip` once. The test adds synthetic batches on the disposable schema and runs two Counter sessions. Verify two more completions, zero live sessions and zero bound encounters.
-18. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal.
+18. Keep audit_events INSERT-only for r. Run `dotnet test -c Release --no-build --filter FullyQualifiedName~AuditOrderingRoundTrip` once. Only m reads the [KAN-73 fixture](docs/testing/KAN-73-verification.md) for reconciliation. Expect eight new events, stable pages and denied runtime SELECT, UPDATE and DELETE.
+19. Clear test variables. In a finally block remove only the exact owned databases and accounts after rechecking the UUID and ownership marker. Verify removal.
 
 The session role FK and single-store unique index use MySQL-specific SQL in the migration. Review them on future schema changes. Oracle 10.0.12 needs explicit binary collation in the SQL type. Check generated SQL as well as model drift.
 
